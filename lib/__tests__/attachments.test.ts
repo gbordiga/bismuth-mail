@@ -166,4 +166,25 @@ describe("listCampaignAttachments", () => {
       { filename: "notes.txt", sizeLabel: "1 B", inline: false },
     ])
   })
+
+  it("includes images nested in a columns block", () => {
+    const columns = block({
+      id: "cols",
+      type: "columns",
+      content: JSON.stringify({
+        left: [{ id: "hero", type: "image", content: TINY_PNG, props: { filename: "logo.png", size: "128" } }],
+        right: [{ id: "t", type: "text", content: "<p>Hi</p>", props: {} }],
+      }),
+    })
+    expect(collectMailAttachments([columns])).toEqual([
+      {
+        filename: "logo.png",
+        content: TINY_PNG.slice("data:image/png;base64,".length),
+        encoding: "base64",
+        contentType: "image/png",
+        cid: imageContentId("hero"),
+      },
+    ])
+    expect(listCampaignAttachments([columns])).toEqual([{ filename: "logo.png", sizeLabel: "128 B", inline: true }])
+  })
 })

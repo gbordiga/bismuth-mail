@@ -33,17 +33,19 @@ import { Label } from "@/components/ui/label"
 import { Progress } from "@/components/ui/progress"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { collectMailAttachments, listCampaignAttachments } from "@/lib/attachments"
-import { db, type Contact, type EmailList, type Newsletter, type Sender, type SmtpConfig } from "@/lib/db"
+import { db, type Contact, type EmailList, type Newsletter, type Segment, type Sender, type SmtpConfig } from "@/lib/db"
 import { isValidEmail } from "@/lib/email"
-import { buildFullHtml } from "@/lib/email-builder"
 import { replaceMergeFields } from "@/lib/merge-fields"
 import { campaignPhasePath, isSendReady } from "@/lib/operator"
-import { buildCampaignPreviewHtml, buildCampaignPreviewSubject, buildUnsubscribeMailto, parseCampaignBlocks } from "@/lib/preview"
 import {
-  countUniqueActiveRecipients,
-  getUniqueActiveContacts,
-  loadSendLogsByNewsletter,
-} from "@/lib/repositories/campaign-repository"
+  buildCampaignPreviewHtml,
+  buildCampaignPreviewPreheader,
+  buildCampaignPreviewSubject,
+  renderCampaignHtml,
+  buildUnsubscribeMailto,
+  parseCampaignBlocks,
+} from "@/lib/preview"
+import { countCampaignRecipients, loadSendLogsByNewsletter, resolveCampaignRecipients } from "@/lib/repositories/campaign-repository"
 import { summarizeSendLogs } from "@/lib/send-engine"
 import { useSending } from "@/lib/sending-context"
 import { toast } from "sonner"
@@ -54,6 +56,7 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
   const [senders, setSenders] = useState<Sender[]>([])
   const [smtpConfigs, setSmtpConfigs] = useState<SmtpConfig[]>([])
   const [lists, setLists] = useState<EmailList[]>([])
+  const [segments, setSegments] = useState<Segment[]>([])
   const [sendLogs, setSendLogs] = useState<Awaited<ReturnType<typeof loadSendLogsByNewsletter>>>([])
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewHtml, setPreviewHtml] = useState("")
@@ -65,6 +68,7 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
   const [testEmailAddress, setTestEmailAddress] = useState("")
   const [sendingTest, setSendingTest] = useState(false)
   const [previewSubject, setPreviewSubject] = useState("")
+  const [previewPreheader, setPreviewPreheader] = useState("")
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
   const [loaded, setLoaded] = useState(false)
 
@@ -78,12 +82,14 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
       db.senders.toArray(),
       db.smtpConfigs.toArray(),
       db.emailLists.toArray(),
-    ]).then(([campaign, nextSenders, nextSmtp, nextLists]) => {
+      db.segments.toArray(),
+    ]).then(([campaign, nextSenders, nextSmtp, nextLists, nextSegments]) => {
       if (cancelled) return
       setNewsletter(campaign ?? null)
       setSenders(nextSenders)
       setSmtpConfigs(nextSmtp)
       setLists(nextLists)
+      setSegments(nextSegments)
       setLoaded(true)
     })
     return () => {
@@ -96,23 +102,21 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
   }, [campaignId, sendProgress])
 
   const listKey = newsletter?.listIds.join(",") ?? ""
+  const segmentKey = newsletter?.segmentId ?? ""
 
   useEffect(() => {
     if (!newsletter) return
     let cancelled = false
-    void Promise.all([
-      countUniqueActiveRecipients(newsletter.listIds),
-      getUniqueActiveContacts(newsletter.listIds),
-    ]).then(([count, contacts]) => {
+    void resolveCampaignRecipients(newsletter.listIds, newsletter.segmentId ?? null).then((contacts) => {
       if (cancelled) return
-      setRecipientCount(count)
+      setRecipientCount(contacts.length)
       setPreviewContacts(contacts)
       setPreviewContactEmail((current) => current || contacts[0]?.email || "")
     })
     return () => {
       cancelled = true
     }
-  }, [newsletter, listKey])
+  }, [newsletter, listKey, segmentKey])
 
   function renderPreview(contactEmail?: string) {
     if (!newsletter) return
@@ -124,9 +128,14 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
         signature: sender?.signature || "",
         unsubscribeEmail: sender?.unsubscribeEmail || sender?.email || "unsubscribe@example.com",
         contact,
+        preheader: newsletter.preheader ?? "",
+        postalAddress: sender?.postalAddress ?? "",
+        utmEnabled: newsletter.utmEnabled ?? false,
+        campaignName: newsletter.name,
       }),
     )
     setPreviewSubject(buildCampaignPreviewSubject(newsletter.subject, contact))
+    setPreviewPreheader(buildCampaignPreviewPreheader(newsletter.preheader ?? "", contact))
   }
 
   async function handleSendTest() {
@@ -152,7 +161,17 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
       : { email: testEmailAddress.trim(), firstName: "John", lastName: "Doe", customData: {} }
     const blocks = parseCampaignBlocks(newsletter.htmlContent)
     const unsubMailto = buildUnsubscribeMailto(sender.unsubscribeEmail || sender.email, testEmailAddress.trim())
-    const html = replaceMergeFields(buildFullHtml(blocks, sender.signature, unsubMailto, false), mergeContact)
+    const html = renderCampaignHtml({
+      blocks,
+      signature: sender.signature,
+      unsubscribeHref: unsubMailto,
+      contact: mergeContact,
+      preheader: newsletter.preheader ?? "",
+      postalAddress: sender.postalAddress ?? "",
+      utmEnabled: newsletter.utmEnabled ?? false,
+      campaignName: newsletter.name,
+      preview: false,
+    })
     const attachments = collectMailAttachments(blocks)
 
     try {
@@ -194,7 +213,7 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
 
   async function prepareConfirm() {
     if (!newsletter) return
-    setRecipientCount(await countUniqueActiveRecipients(newsletter.listIds))
+    setRecipientCount(await countCampaignRecipients(newsletter.listIds, newsletter.segmentId ?? null))
     setConfirmOpen(true)
   }
 
@@ -223,12 +242,16 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
   }
 
   const selectedAttachments = listCampaignAttachments(parseCampaignBlocks(newsletter.htmlContent))
+  const sender = senders.find((item) => item.id === newsletter.senderId)
   const senderReady = Boolean(newsletter.senderId)
   const listsReady = newsletter.listIds.length > 0
   const hasRecipients = recipientCount > 0
   const subjectReady = Boolean(newsletter.subject.trim())
-  const smtpReady = Boolean(senders.find((item) => item.id === newsletter.senderId)?.smtpConfigId)
+  const smtpReady = Boolean(sender?.smtpConfigId)
   const checklistReady = isSendReady({ senderReady, smtpReady, listsReady, hasRecipients, subjectReady })
+  const postalAddressMissing = !sender?.postalAddress?.trim()
+  const segment = segments.find((item) => item.id === newsletter.segmentId)
+  const segmentMissing = newsletter.segmentId != null && !segment
   const remaining = Math.max(0, recipientCount - summarizeSendLogs(sendLogs).sent)
   const progressPct =
     sendProgress.total > 0 ? ((sendProgress.sent + sendProgress.failed) / sendProgress.total) * 100 : 0
@@ -243,8 +266,11 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
               <span className="font-medium text-foreground">{newsletter.subject || "Not set"}</span>
 
               <span className="text-muted-foreground">Sender</span>
+              <span className="text-foreground">{sender?.name || "Not set"}</span>
+
+              <span className="text-muted-foreground">Segment</span>
               <span className="text-foreground">
-                {senders.find((item) => item.id === newsletter.senderId)?.name || "Not set"}
+                {segment?.name || (segmentMissing ? "Removed segment — all selected contacts" : "All selected contacts")}
               </span>
 
               <span className="text-muted-foreground">Target Lists</span>
@@ -265,6 +291,16 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
                 <CampaignStatusBadge status={newsletter.status} />
               </div>
             </div>
+
+            {postalAddressMissing && (
+              <p className="mt-4 text-sm text-warning">
+                Postal address is empty. Add it on the{" "}
+                <Link href="/senders" className="underline">
+                  sender
+                </Link>{" "}
+                so the footer includes a physical address. Sending is still allowed.
+              </p>
+            )}
 
             {!checklistReady && (
               <ul className="mt-4 grid gap-1.5 text-sm">
@@ -462,6 +498,9 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
             {newsletter.subject.length > 78 && (
               <li className="text-warning">Subject is longer than 78 characters and may be truncated by some clients.</li>
             )}
+            {postalAddressMissing && (
+              <li className="text-warning">Postal address is empty. The footer will not include a physical address.</li>
+            )}
           </ul>
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirmOpen(false)}>
@@ -486,11 +525,21 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
           <DialogHeader>
             <DialogTitle>Email Preview</DialogTitle>
           </DialogHeader>
-          {previewSubject && (
-            <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
-              <span className="text-muted-foreground">Subject: </span>
-              {previewSubject}
-            </p>
+          {(previewSubject || previewPreheader) && (
+            <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+              {previewSubject && (
+                <p>
+                  <span className="text-muted-foreground">Subject: </span>
+                  {previewSubject}
+                </p>
+              )}
+              {previewPreheader && (
+                <p className={previewSubject ? "mt-1" : undefined}>
+                  <span className="text-muted-foreground">Preview: </span>
+                  {previewPreheader}
+                </p>
+              )}
+            </div>
           )}
           {selectedAttachments.length > 0 && (
             <div className="flex flex-wrap gap-1.5">

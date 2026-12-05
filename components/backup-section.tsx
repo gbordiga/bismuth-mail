@@ -29,7 +29,18 @@ export function BackupSection() {
   async function handleExport() {
     setExporting(true)
     try {
-      const [smtpConfigs, senders, emailLists, contacts, newsletters, sendLogs, suppressedEmails] = await Promise.all([
+      const [
+        smtpConfigs,
+        senders,
+        emailLists,
+        contacts,
+        newsletters,
+        sendLogs,
+        suppressedEmails,
+        contactTags,
+        segments,
+        templates,
+      ] = await Promise.all([
         db.smtpConfigs.toArray(),
         db.senders.toArray(),
         db.emailLists.toArray(),
@@ -37,6 +48,9 @@ export function BackupSection() {
         db.newsletters.toArray(),
         db.sendLogs.toArray(),
         db.suppressedEmails.toArray(),
+        db.contactTags.toArray(),
+        db.segments.toArray(),
+        db.templates.toArray(),
       ])
 
       const backup: BackupData = {
@@ -52,6 +66,9 @@ export function BackupSection() {
           newsletters,
           sendLogs,
           suppressedEmails,
+          contactTags,
+          segments,
+          templates,
         },
       }
 
@@ -109,7 +126,18 @@ export function BackupSection() {
     setConfirmOpen(false)
     setImporting(true)
 
-    const tables = [db.smtpConfigs, db.senders, db.emailLists, db.contacts, db.newsletters, db.sendLogs, db.suppressedEmails]
+    const tables = [
+      db.smtpConfigs,
+      db.senders,
+      db.emailLists,
+      db.contacts,
+      db.newsletters,
+      db.sendLogs,
+      db.suppressedEmails,
+      db.contactTags,
+      db.segments,
+      db.templates,
+    ]
     const snapshot = {
       smtpConfigs: await db.smtpConfigs.toArray(),
       senders: await db.senders.toArray(),
@@ -118,6 +146,9 @@ export function BackupSection() {
       newsletters: await db.newsletters.toArray(),
       sendLogs: await db.sendLogs.toArray(),
       suppressedEmails: await db.suppressedEmails.toArray(),
+      contactTags: await db.contactTags.toArray(),
+      segments: await db.segments.toArray(),
+      templates: await db.templates.toArray(),
     }
     const payload = prepareRestorePayload(importSummary.payload)
 
@@ -134,6 +165,15 @@ export function BackupSection() {
           await db.suppressedEmails.bulkAdd(
             payload.suppressedEmails as Parameters<typeof db.suppressedEmails.bulkAdd>[0],
           )
+        }
+        if (payload.contactTags.length > 0) {
+          await db.contactTags.bulkAdd(payload.contactTags as Parameters<typeof db.contactTags.bulkAdd>[0])
+        }
+        if (payload.segments.length > 0) {
+          await db.segments.bulkAdd(payload.segments as Parameters<typeof db.segments.bulkAdd>[0])
+        }
+        if (payload.templates.length > 0) {
+          await db.templates.bulkAdd(payload.templates as Parameters<typeof db.templates.bulkAdd>[0])
         }
       })
 
@@ -152,6 +192,15 @@ export function BackupSection() {
           if (snapshot.suppressedEmails.length > 0) {
             await db.suppressedEmails.bulkAdd(snapshot.suppressedEmails)
           }
+          if (snapshot.contactTags.length > 0) {
+            await db.contactTags.bulkAdd(snapshot.contactTags)
+          }
+          if (snapshot.segments.length > 0) {
+            await db.segments.bulkAdd(snapshot.segments)
+          }
+          if (snapshot.templates.length > 0) {
+            await db.templates.bulkAdd(snapshot.templates)
+          }
         })
         toast.error("Import failed and the previous data was restored: " + String(err))
       } catch (restoreErr) {
@@ -168,8 +217,8 @@ export function BackupSection() {
         <div>
           <h2 className="section-title">Backup & Restore</h2>
           <p className="section-description">
-            Export or import all your data including SMTP configs, senders, lists, contacts, campaigns, send logs, and
-            suppressed emails
+            Export or import all your data including SMTP configs, senders, lists, contacts, campaigns, send logs,
+            suppressed emails, tags, segments, and templates
           </p>
         </div>
       </div>
@@ -248,6 +297,9 @@ export function BackupSection() {
             <Badge variant="outline">Campaigns</Badge>
             <Badge variant="outline">Send Logs</Badge>
             <Badge variant="outline">Suppressed emails</Badge>
+            <Badge variant="outline">Tags</Badge>
+            <Badge variant="outline">Segments</Badge>
+            <Badge variant="outline">Templates</Badge>
           </div>
         </AlertDescription>
       </Alert>
@@ -296,6 +348,18 @@ export function BackupSection() {
                 <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
                   <span className="text-muted-foreground">Suppressed</span>
                   <Badge variant="secondary">{importSummary.payload.suppressedEmails.length}</Badge>
+                </div>
+                <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
+                  <span className="text-muted-foreground">Tags</span>
+                  <Badge variant="secondary">{importSummary.payload.contactTags.length}</Badge>
+                </div>
+                <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
+                  <span className="text-muted-foreground">Segments</span>
+                  <Badge variant="secondary">{importSummary.payload.segments.length}</Badge>
+                </div>
+                <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
+                  <span className="text-muted-foreground">Templates</span>
+                  <Badge variant="secondary">{importSummary.payload.templates.length}</Badge>
                 </div>
               </div>
               <div className="mt-2 space-y-1 text-xs text-muted-foreground">

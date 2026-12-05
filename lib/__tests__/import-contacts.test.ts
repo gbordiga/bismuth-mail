@@ -39,6 +39,7 @@ describe("planContactImport", () => {
         lastName: "Lovelace",
         customData: {},
         unsubscribed: false,
+        tags: [],
       },
       {
         email: "optout@example.com",
@@ -46,7 +47,43 @@ describe("planContactImport", () => {
         lastName: "Out",
         customData: {},
         unsubscribed: true,
+        tags: [],
       },
     ])
+  })
+
+  it("keeps semicolon-separated tags on the email, including rows that are not imported", () => {
+    const plan = planContactImport({
+      dataRows: [
+        ["ada@example.com", "vip; beta"],
+        ["ada@example.com", "VIP; press"],
+        ["existing@example.com", "news"],
+        ["banned@example.com", "hold"],
+        ["not-an-email", "vip"],
+      ],
+      mapping: { email: 0, tags: 1, custom: {} },
+      existingEmails: ["existing@example.com"],
+      suppressedEmails: ["banned@example.com"],
+    })
+
+    expect(plan.toAdd).toEqual([
+      {
+        email: "ada@example.com",
+        firstName: "",
+        lastName: "",
+        customData: {},
+        unsubscribed: false,
+        tags: ["vip", "beta", "press"],
+      },
+    ])
+    expect(plan.tagsByEmail).toEqual([
+      { email: "ada@example.com", tags: ["vip", "beta", "press"] },
+      { email: "existing@example.com", tags: ["news"] },
+      { email: "banned@example.com", tags: ["hold"] },
+    ])
+    expect(plan.duplicatesInFile).toBe(1)
+    expect(plan.alreadyInList).toBe(1)
+    expect(plan.suppressedSkipped).toBe(1)
+    expect(plan.invalid).toBe(1)
   })
 })

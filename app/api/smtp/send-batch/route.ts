@@ -1,10 +1,10 @@
 import nodemailer, { type Transporter } from "nodemailer"
 import { smtpSendBatchSchema } from "@/lib/validations"
 import { collectMailAttachments } from "@/lib/attachments"
-import { buildFullHtml, type EditorBlock } from "@/lib/email-builder"
+import type { EditorBlock } from "@/lib/email-builder"
 import { htmlToPlainText } from "@/lib/html-text"
 import { replaceMergeFields, type MergeContact } from "@/lib/merge-fields"
-import { buildUnsubscribeMailto } from "@/lib/preview"
+import { buildUnsubscribeMailto, renderCampaignHtml } from "@/lib/preview"
 import {
   classifySmtpError,
   smtpErrorResponse,
@@ -89,6 +89,10 @@ async function processBatchWithWorkerPool(args: {
   blocks: EditorBlock[]
   signature: string
   unsubscribeEmail: string
+  preheader: string
+  postalAddress: string
+  utmEnabled: boolean
+  campaignName: string
   transporter: Transporter
   maxRetries: number
   fromHeader: string
@@ -103,6 +107,10 @@ async function processBatchWithWorkerPool(args: {
     blocks,
     signature,
     unsubscribeEmail,
+    preheader,
+    postalAddress,
+    utmEnabled,
+    campaignName,
     transporter,
     maxRetries,
     fromHeader,
@@ -130,9 +138,18 @@ async function processBatchWithWorkerPool(args: {
       }
 
       const mailtoHref = buildUnsubscribeMailto(unsubscribeEmail, contact.email)
-      const fullHtml = buildFullHtml(blocks, signature, mailtoHref)
       const subject = replaceMergeFields(subjectTemplate, contact)
-      const html = replaceMergeFields(fullHtml, contact)
+      const html = renderCampaignHtml({
+        blocks,
+        signature,
+        unsubscribeHref: mailtoHref,
+        contact,
+        preheader,
+        postalAddress,
+        utmEnabled,
+        campaignName,
+        preview: false,
+      })
 
       results[index] = await sendWithRetry(
         transporter,
@@ -167,7 +184,23 @@ export async function POST(req: Request) {
       return smtpValidationError(parsed.error.issues)
     }
 
-    const { smtp, from, replyTo, subjectTemplate, blocks, signature, unsubscribeEmail, contacts, delayMs, maxRetries, maxConnections } = parsed.data
+    const {
+      smtp,
+      from,
+      replyTo,
+      subjectTemplate,
+      blocks,
+      signature,
+      unsubscribeEmail,
+      preheader,
+      postalAddress,
+      utmEnabled,
+      campaignName,
+      contacts,
+      delayMs,
+      maxRetries,
+      maxConnections,
+    } = parsed.data
     const safeName = from.name.replace(/["\\\r\n]/g, "")
     const fromHeader = `"${safeName}" <${from.email}>`
     const replyToHeader = replyTo || from.email
@@ -195,6 +228,10 @@ export async function POST(req: Request) {
       blocks: blocks as EditorBlock[],
       signature,
       unsubscribeEmail,
+      preheader,
+      postalAddress,
+      utmEnabled,
+      campaignName,
       transporter,
       maxRetries,
       fromHeader,

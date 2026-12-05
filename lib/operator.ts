@@ -67,8 +67,11 @@ export function isSendReady(flags: {
 export type CampaignDraftFields = {
   name: string
   subject: string
+  preheader: string
   senderId: number | null
   listIds: number[]
+  segmentId: number | null
+  utmEnabled: boolean
   htmlContent: string
 }
 
@@ -76,8 +79,11 @@ export function campaignDraftSnapshot(draft: CampaignDraftFields): string {
   return JSON.stringify({
     name: draft.name,
     subject: draft.subject,
+    preheader: draft.preheader ?? "",
     senderId: draft.senderId,
     listIds: draft.listIds,
+    segmentId: draft.segmentId ?? null,
+    utmEnabled: draft.utmEnabled ?? false,
     htmlContent: draft.htmlContent,
   })
 }

@@ -1,4 +1,23 @@
 versions:
+  - version: 0.6.0
+    date: 2026-12-05
+    changes:
+      - type: added
+        items:
+          - Tags on a person (email), with a tag filter, an also-in-N-lists badge, and bulk tag, unsubscribe, delete, and copy
+          - CSV import and export include a tags column
+          - Saved dynamic segments that filter a campaign's lists
+          - Campaign preheader, and the sender postal address in the message footer
+          - An empty postal address warns before send and does not block it
+          - Static UTM parameters on http and https links, without click tracking
+          - Save a campaign as a template, and start a new campaign from a template
+          - Two-column block
+          - "Four default templates made only of standard blocks (text, image, button, divider, columns): Evening note, Field notebook, North room, and Week's margin"
+      - type: changed
+        items:
+          - Campaign compose actions sit in a button row with Lucide icons and tooltips
+          - IndexedDB schema moved to v8, and backups now include tags, segments, and templates
+
   - version: 0.5.0
     date: 2026-08-23
     changes:

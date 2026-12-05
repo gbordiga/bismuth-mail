@@ -1,10 +1,13 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
+import { SegmentManager } from "@/components/segment-manager"
 import { db, type EmailList, type Contact, type CustomField, type SuppressedEmail } from "@/lib/db"
 import { downloadCsv, parseCSV } from "@/lib/csv"
 import { isValidEmail, normalizeEmail } from "@/lib/email"
 import { planContactImport } from "@/lib/import-contacts"
+import { formatTagsCell, normalizeTag } from "@/lib/tags"
+import { addTagsToEmails, addTagToEmails, countOtherLists, listTagsByEmail, removeTagFromEmails } from "@/lib/repositories/tag-repository"
 import { copyName, filterByQuery, filterContacts } from "@/lib/operator"
 import {
   getSuppressedEmailSet,
@@ -19,6 +22,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -90,6 +94,16 @@ export function EmailListSection() {
   } | null>(null)
   const [contactPage, setContactPage] = useState(1)
   const [subscriptionFilter, setSubscriptionFilter] = useState<"all" | "subscribed" | "unsubscribed">("all")
+  const [tagFilter, setTagFilter] = useState("all")
+  const [tagsByEmail, setTagsByEmail] = useState<Map<string, string[]>>(new Map())
+  const [otherListCounts, setOtherListCounts] = useState<Map<string, number>>(new Map())
+  const [selectedContactIds, setSelectedContactIds] = useState<number[]>([])
+  const [tagDialog, setTagDialog] = useState<"add" | "remove" | null>(null)
+  const [tagTargets, setTagTargets] = useState<string[]>([])
+  const [tagInput, setTagInput] = useState("")
+  const [copyDialogOpen, setCopyDialogOpen] = useState(false)
+  const [copyTargetListId, setCopyTargetListId] = useState("")
+  const [pendingBulkDelete, setPendingBulkDelete] = useState(false)
   const [suppressed, setSuppressed] = useState<SuppressedEmail[]>([])
   const [suppressEmailInput, setSuppressEmailInput] = useState("")
 
@@ -108,6 +122,10 @@ export function EmailListSection() {
   const loadContacts = useCallback(async (listId: number) => {
     const all = await db.contacts.where("listId").equals(listId).toArray()
     setContacts(all)
+    const emails = all.map((contact) => contact.email)
+    const [tags, others] = await Promise.all([listTagsByEmail(emails), countOtherLists(listId, emails)])
+    setTagsByEmail(tags)
+    setOtherListCounts(others)
   }, [])
 
   useEffect(() => {
@@ -121,6 +139,9 @@ export function EmailListSection() {
       void loadContacts(selectedList.id!)
       setLastCleanupResult(null)
       setLastImportReport(null)
+      setSelectedContactIds([])
+      setTagFilter("all")
+      setContactPage(1)
     }
   }, [selectedList, loadContacts])
 
@@ -194,6 +215,11 @@ export function EmailListSection() {
     const referencingNls = await db.newsletters.filter((nl) => nl.listIds.includes(id)).toArray()
     for (const nl of referencingNls) {
       await db.newsletters.update(nl.id!, { listIds: nl.listIds.filter((lid) => lid !== id) })
+    }
+    const segments = await db.segments.filter((segment) => segment.listIds.includes(id)).toArray()
+    for (const segment of segments) {
+      if (segment.id == null) continue
+      await db.segments.update(segment.id, { listIds: segment.listIds.filter((listId) => listId !== id) })
     }
     await db.emailLists.delete(id)
     if (selectedList?.id === id) setSelectedList(null)
@@ -294,7 +320,14 @@ export function EmailListSection() {
 
   function handleExportCsv() {
     if (!selectedList) return
-    const headers = ["email", "firstName", "lastName", "unsubscribed", ...selectedList.customFields.map((field) => field.name)]
+    const headers = [
+      "email",
+      "firstName",
+      "lastName",
+      "unsubscribed",
+      "tags",
+      ...selectedList.customFields.map((field) => field.name),
+    ]
     const rows = [
       headers,
       ...filteredContacts.map((contact) => [
@@ -302,6 +335,7 @@ export function EmailListSection() {
         contact.firstName,
         contact.lastName,
         contact.unsubscribed ? "yes" : "no",
+        formatTagsCell(tagsByEmail.get(normalizeEmail(contact.email)) ?? []),
         ...selectedList.customFields.map((field) => contact.customData[field.name] ?? ""),
       ]),
     ]
@@ -377,6 +411,7 @@ export function EmailListSection() {
         if (h.includes("first") || h.includes("nome")) mapping.firstName = i
         if (h.includes("last") || h.includes("cognome") || h.includes("surname")) mapping.lastName = i
         if (h.includes("unsub") || h === "status") mapping.unsubscribed = i
+        if (h === "tag" || h === "tags") mapping.tags = i
       })
       // Map custom fields
       if (selectedList?.customFields) {
@@ -416,6 +451,7 @@ export function EmailListSection() {
         firstName: csvMapping.firstName,
         lastName: csvMapping.lastName,
         unsubscribed: csvMapping.unsubscribed,
+        tags: csvMapping.tags,
         custom,
       },
       existingEmails: existingContacts.map((c) => c.email),
@@ -436,6 +472,9 @@ export function EmailListSection() {
     if (toAdd.length > 0) {
       await db.contacts.bulkAdd(toAdd)
     }
+    for (const assignment of plan.tagsByEmail) {
+      await addTagsToEmails([assignment.email], assignment.tags)
+    }
 
     setLastImportReport({
       imported: toAdd.length,
@@ -447,8 +486,9 @@ export function EmailListSection() {
       at: new Date(),
     })
 
+    const tagged = plan.tagsByEmail.length
     toast.success(
-      `Imported ${toAdd.length}. Skipped ${skipped} (invalid: ${plan.invalid}, duplicates in file: ${plan.duplicatesInFile}, already in list: ${plan.alreadyInList}, suppressed: ${plan.suppressedSkipped})`
+      `Imported ${toAdd.length}. Skipped ${skipped} (invalid: ${plan.invalid}, duplicates in file: ${plan.duplicatesInFile}, already in list: ${plan.alreadyInList}, suppressed: ${plan.suppressedSkipped})${tagged > 0 ? ` Tags updated for ${tagged} emails.` : ""}`,
     )
     setImportDialogOpen(false)
     setCsvData([])
@@ -508,7 +548,122 @@ export function EmailListSection() {
   }
 
   // Filter contacts
-  const filteredContacts = filterContacts(contacts, searchQuery, subscriptionFilter)
+  const availableTags = Array.from(
+    new Set(contacts.flatMap((contact) => tagsByEmail.get(normalizeEmail(contact.email)) ?? [])),
+  ).sort((a, b) => a.localeCompare(b))
+  const activeTagFilter = availableTags.some((tag) => tag.toLowerCase() === tagFilter.toLowerCase()) ? tagFilter : "all"
+  const searchedContacts = filterContacts(contacts, searchQuery, subscriptionFilter)
+  const filteredContacts =
+    activeTagFilter === "all"
+      ? searchedContacts
+      : searchedContacts.filter((contact) =>
+          (tagsByEmail.get(normalizeEmail(contact.email)) ?? []).some(
+            (tag) => tag.toLowerCase() === activeTagFilter.toLowerCase(),
+          ),
+        )
+  const selectedContacts = contacts.filter((contact) => contact.id != null && selectedContactIds.includes(contact.id))
+  const filteredIds = filteredContacts.flatMap((contact) => (contact.id == null ? [] : [contact.id]))
+  const selectedFilteredCount = filteredIds.filter((id) => selectedContactIds.includes(id)).length
+  const allFilteredSelected = filteredIds.length > 0 && selectedFilteredCount === filteredIds.length
+  const someFilteredSelected = selectedFilteredCount > 0 && !allFilteredSelected
+
+  function toggleSelectAll(checked: boolean) {
+    setSelectedContactIds((current) => {
+      if (checked) return Array.from(new Set([...current, ...filteredIds]))
+      const hidden = new Set(filteredIds)
+      return current.filter((id) => !hidden.has(id))
+    })
+  }
+
+  function toggleContactSelection(id: number, checked: boolean) {
+    setSelectedContactIds((current) => {
+      if (checked) return current.includes(id) ? current : [...current, id]
+      return current.filter((item) => item !== id)
+    })
+  }
+
+  function openTagDialog(mode: "add" | "remove", emails: string[]) {
+    setTagDialog(mode)
+    setTagTargets(emails)
+    setTagInput("")
+  }
+
+  async function removeOneTag(email: string, tag: string) {
+    await removeTagFromEmails([email], tag)
+    if (selectedList) await loadContacts(selectedList.id!)
+  }
+
+  async function handleApplyTag() {
+    const mode = tagDialog
+    if (!mode || !normalizeTag(tagInput)) {
+      toast.error("Enter a tag")
+      return
+    }
+    if (mode === "add") await addTagToEmails(tagTargets, tagInput)
+    else await removeTagFromEmails(tagTargets, tagInput)
+    setTagDialog(null)
+    setTagInput("")
+    toast.success(mode === "add" ? "Tag added" : "Tag removed")
+    if (selectedList) await loadContacts(selectedList.id!)
+  }
+
+  async function handleBulkUnsubscribe() {
+    if (!selectedList) return
+    const emails = [...new Set(selectedContacts.map((contact) => normalizeEmail(contact.email)))]
+    for (const email of emails) {
+      await setEmailSubscription(email, true)
+    }
+    setSelectedContactIds([])
+    toast.success(`Unsubscribed ${emails.length} ${emails.length === 1 ? "contact" : "contacts"}`)
+    await loadContacts(selectedList.id!)
+    await loadLists()
+  }
+
+  async function confirmBulkDelete() {
+    if (!selectedList) return
+    const ids = selectedContacts.flatMap((contact) => (contact.id == null ? [] : [contact.id]))
+    setPendingBulkDelete(false)
+    if (ids.length > 0) await db.contacts.bulkDelete(ids)
+    setSelectedContactIds([])
+    toast.success(`Removed ${ids.length} ${ids.length === 1 ? "contact" : "contacts"}`)
+    await loadContacts(selectedList.id!)
+    await loadLists()
+  }
+
+  async function handleCopySelected() {
+    const targetId = Number(copyTargetListId)
+    if (!selectedList || !targetId) {
+      toast.error("Choose a list")
+      return
+    }
+    const existing = await db.contacts.where("listId").equals(targetId).toArray()
+    const existingEmails = new Set(existing.map((contact) => normalizeEmail(contact.email)))
+    const seen = new Set<string>()
+    const toCopy: Omit<Contact, "id">[] = []
+    let skipped = 0
+    for (const contact of selectedContacts) {
+      const email = normalizeEmail(contact.email)
+      if (seen.has(email) || existingEmails.has(email)) {
+        skipped++
+        continue
+      }
+      seen.add(email)
+      toCopy.push({
+        listId: targetId,
+        email,
+        firstName: contact.firstName,
+        lastName: contact.lastName,
+        customData: { ...contact.customData },
+        subscribedAt: new Date(),
+        unsubscribed: contact.unsubscribed,
+      })
+    }
+    if (toCopy.length > 0) await db.contacts.bulkAdd(toCopy)
+    setCopyDialogOpen(false)
+    toast.success(`Copied ${toCopy.length}. Skipped ${skipped} already on that list.`)
+    await loadLists()
+  }
+
   const visibleLists = filterByQuery(lists, listQuery, (list) => [list.name, list.description])
   const CONTACT_PAGE_SIZE = 50
   const contactPageCount = Math.max(1, Math.ceil(filteredContacts.length / CONTACT_PAGE_SIZE))
@@ -646,6 +801,8 @@ export function EmailListSection() {
             )}
           </>
         )}
+
+        <SegmentManager lists={lists} />
 
         <Card>
           <CardContent className="grid gap-4 p-5">
@@ -869,6 +1026,56 @@ export function EmailListSection() {
           <SelectItem value="unsubscribed">Unsubscribed</SelectItem>
         </SelectContent>
       </Select>
+      <Select
+        value={activeTagFilter}
+        onValueChange={(value) => {
+          setTagFilter(value)
+          setContactPage(1)
+        }}
+      >
+        <SelectTrigger className="w-[180px]" aria-label="Filter by tag">
+          <SelectValue placeholder="All tags" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All tags</SelectItem>
+          {availableTags.map((tag) => (
+            <SelectItem key={tag} value={tag}>
+              {tag}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {selectedContacts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2">
+          <span className="text-sm font-medium">{selectedContacts.length} selected</span>
+          <Button size="sm" variant="outline" onClick={() => openTagDialog("add", selectedContacts.map((contact) => contact.email))}>
+            Add tag
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => openTagDialog("remove", selectedContacts.map((contact) => contact.email))}>
+            Remove tag
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void handleBulkUnsubscribe()}>
+            Unsubscribe
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setCopyTargetListId("")
+              setCopyDialogOpen(true)
+            }}
+            disabled={lists.filter((list) => list.id !== selectedList.id).length === 0}
+          >
+            Copy to list
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setPendingBulkDelete(true)}>
+            Delete
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setSelectedContactIds([])}>
+            Clear
+          </Button>
+        </div>
+      )}
 
       {/* Validation Summary Cards */}
       {(lastCleanupResult || lastImportReport) && (
@@ -939,9 +1146,17 @@ export function EmailListSection() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10">
+                    <Checkbox
+                      checked={allFilteredSelected ? true : someFilteredSelected ? "indeterminate" : false}
+                      onCheckedChange={(checked) => toggleSelectAll(checked === true)}
+                      aria-label="Select all contacts"
+                    />
+                  </TableHead>
                   <TableHead>Email</TableHead>
                   <TableHead>First Name</TableHead>
                   <TableHead>Last Name</TableHead>
+                  <TableHead>Tags</TableHead>
                   {selectedList.customFields.map((f) => (
                     <TableHead key={f.name}>{f.name}</TableHead>
                   ))}
@@ -950,11 +1165,55 @@ export function EmailListSection() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {pagedContacts.map((contact) => (
+                {pagedContacts.map((contact) => {
+                  const contactTags = tagsByEmail.get(normalizeEmail(contact.email)) ?? []
+                  const otherLists = otherListCounts.get(normalizeEmail(contact.email)) ?? 0
+                  return (
                   <TableRow key={contact.id}>
-                    <TableCell className="font-mono text-xs">{contact.email}</TableCell>
+                    <TableCell>
+                      <Checkbox
+                        checked={contact.id != null && selectedContactIds.includes(contact.id)}
+                        onCheckedChange={(checked) => contact.id != null && toggleContactSelection(contact.id, checked === true)}
+                        aria-label={`Select ${contact.email}`}
+                      />
+                    </TableCell>
+                    <TableCell className="font-mono text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{contact.email}</span>
+                        {otherLists > 0 && (
+                          <Badge variant="outline" className="text-xs font-sans">
+                            Also in {otherLists} {otherLists === 1 ? "list" : "lists"}
+                          </Badge>
+                        )}
+                      </div>
+                    </TableCell>
                     <TableCell>{contact.firstName}</TableCell>
                     <TableCell>{contact.lastName}</TableCell>
+                    <TableCell>
+                      <div className="flex max-w-xs flex-wrap items-center gap-1">
+                        {contactTags.map((tag) => (
+                          <Badge key={tag} variant="outline" className="gap-1 pr-1 text-xs">
+                            {tag}
+                            <button
+                              type="button"
+                              aria-label={`Remove tag ${tag} from ${contact.email}`}
+                              className="rounded-full p-0.5 hover:bg-muted"
+                              onClick={() => void removeOneTag(contact.email, tag)}
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </Badge>
+                        ))}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-2 text-xs"
+                          onClick={() => openTagDialog("add", [contact.email])}
+                        >
+                          Add tag
+                        </Button>
+                      </div>
+                    </TableCell>
                     {selectedList.customFields.map((f) => (
                       <TableCell key={f.name} className="text-xs">
                         {contact.customData[f.name] || "-"}
@@ -1023,7 +1282,8 @@ export function EmailListSection() {
                       </TooltipProvider>
                     </TableCell>
                   </TableRow>
-                ))}
+                  )
+                })}
               </TableBody>
             </Table>
             {filteredContacts.length > CONTACT_PAGE_SIZE && (
@@ -1231,6 +1491,33 @@ export function EmailListSection() {
                     </SelectContent>
                   </Select>
                 </div>
+                <div className="grid grid-cols-2 items-center gap-4">
+                  <Label>Tags Column</Label>
+                  <Select
+                    value={csvMapping.tags !== undefined ? String(csvMapping.tags) : "none"}
+                    onValueChange={(v) => {
+                      if (v === "none") {
+                        const m = { ...csvMapping }
+                        delete m.tags
+                        setCsvMapping(m)
+                      } else {
+                        setCsvMapping({ ...csvMapping, tags: parseInt(v) })
+                      }
+                    }}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="Select column" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">Skip</SelectItem>
+                      {csvData[0].map((h, i) => (
+                        <SelectItem key={i} value={String(i)}>
+                          {h || `Column ${i + 1}`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 {selectedList.customFields.map((cf) => (
                   <div key={cf.name} className="grid grid-cols-2 items-center gap-4">
                     <Label>{cf.name}</Label>
@@ -1313,7 +1600,7 @@ export function EmailListSection() {
           <AlertDialogHeader>
             <AlertDialogTitle>Remove contact?</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the contact from the current list and cannot be undone.
+              This removes the contact from the current list. Tags stay on the email for other lists.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1322,7 +1609,93 @@ export function EmailListSection() {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={confirmDeleteContact}
             >
-              Remove contact
+            Remove contact
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
+      <Dialog open={tagDialog !== null} onOpenChange={(open) => !open && setTagDialog(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{tagDialog === "remove" ? "Remove tag" : "Add tag"}</DialogTitle>
+            <DialogDescription>
+              Tags are stored on the email address, so they apply on every list.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <Label htmlFor="contact-tag">Tag</Label>
+            <Input
+              id="contact-tag"
+              value={tagInput}
+              onChange={(event) => setTagInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void handleApplyTag()
+              }}
+              placeholder="vip"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setTagDialog(null)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void handleApplyTag()}>{tagDialog === "remove" ? "Remove" : "Add"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={copyDialogOpen} onOpenChange={setCopyDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Copy to another list</DialogTitle>
+            <DialogDescription>
+              Emails already on the target list are skipped. Tags stay with the email.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <Label>Target list</Label>
+            <Select value={copyTargetListId} onValueChange={setCopyTargetListId}>
+              <SelectTrigger>
+                <SelectValue placeholder="Choose a list" />
+              </SelectTrigger>
+              <SelectContent>
+                {lists
+                  .filter((list) => list.id !== selectedList.id)
+                  .map((list) => (
+                    <SelectItem key={list.id} value={String(list.id)}>
+                      {list.name}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCopyDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={() => void handleCopySelected()} disabled={!copyTargetListId}>
+              Copy
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={pendingBulkDelete} onOpenChange={setPendingBulkDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove selected contacts?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This removes {selectedContacts.length} {selectedContacts.length === 1 ? "contact" : "contacts"} from this
+              list. Tags stay on the email for other lists.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => void confirmBulkDelete()}
+            >
+              Remove contacts
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

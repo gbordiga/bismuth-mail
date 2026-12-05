@@ -5,6 +5,7 @@ import { db, type Sender, type SmtpConfig } from "@/lib/db"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card"
 import {
   Dialog,
@@ -39,6 +40,7 @@ const emptySender: Omit<Sender, "id" | "createdAt"> = {
   email: "",
   replyTo: "",
   unsubscribeEmail: "",
+  postalAddress: "",
   smtpConfigId: 0,
   signature: "",
 }
@@ -78,6 +80,7 @@ export function SenderSection() {
       email: sender.email,
       replyTo: sender.replyTo,
       unsubscribeEmail: sender.unsubscribeEmail || "",
+      postalAddress: sender.postalAddress ?? "",
       smtpConfigId: sender.smtpConfigId,
       signature: sender.signature,
     })
@@ -102,6 +105,7 @@ export function SenderSection() {
       email: normalizeEmail(form.email),
       unsubscribeEmail: normalizeEmail(form.unsubscribeEmail),
       replyTo: form.replyTo ? normalizeEmail(form.replyTo) : "",
+      postalAddress: form.postalAddress ?? "",
     }
     if (editingId) {
       await db.senders.update(editingId, payload)
@@ -134,7 +138,12 @@ export function SenderSection() {
 
   async function handleDuplicate(sender: Sender) {
     const { id: _id, ...rest } = sender
-    await db.senders.add({ ...rest, name: copyName(sender.name), createdAt: new Date() })
+    await db.senders.add({
+      ...rest,
+      name: copyName(sender.name),
+      postalAddress: sender.postalAddress ?? "",
+      createdAt: new Date(),
+    })
     toast.success(`Duplicated "${sender.name}"`)
     void reload()
   }
@@ -313,6 +322,19 @@ export function SenderSection() {
                     Recipients will be prompted to send an email here to unsubscribe.
                   </p>
                 </div>
+              </div>
+              <div className="mt-4 grid gap-2">
+                <Label htmlFor="sender-postal">Postal address</Label>
+                <Textarea
+                  id="sender-postal"
+                  rows={2}
+                  placeholder="Company name, street, city, postal code"
+                  value={form.postalAddress}
+                  onChange={(e) => setForm({ ...form, postalAddress: e.target.value })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Shown with the unsubscribe link. Campaigns can still be sent when this is empty.
+                </p>
               </div>
             </div>
             <div className="grid gap-1">

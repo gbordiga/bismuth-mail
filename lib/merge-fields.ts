@@ -20,14 +20,19 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-export function replaceMergeFields(html: string, contact: MergeContact): string {
+export function replaceMergeFields(
+  html: string,
+  contact: MergeContact,
+  options?: { escape?: boolean },
+): string {
+  const format = options?.escape === false ? (value: string) => value : escapeHtml
   let result = html
-  result = result.replace(/\{\{email\}\}/g, escapeHtml(contact.email))
-  result = result.replace(/\{\{firstName\}\}/g, escapeHtml(contact.firstName))
-  result = result.replace(/\{\{lastName\}\}/g, escapeHtml(contact.lastName))
+  result = result.replace(/\{\{email\}\}/g, format(contact.email))
+  result = result.replace(/\{\{firstName\}\}/g, format(contact.firstName))
+  result = result.replace(/\{\{lastName\}\}/g, format(contact.lastName))
   if (contact.customData) {
     for (const [key, value] of Object.entries(contact.customData)) {
-      result = result.replace(new RegExp(`\\{\\{${escapeRegExp(key)}\\}\\}`, "g"), escapeHtml(value || ""))
+      result = result.replace(new RegExp(`\\{\\{${escapeRegExp(key)}\\}\\}`, "g"), format(value || ""))
     }
   }
   return result

@@ -49,7 +49,7 @@ export const smtpSendSchema = z.object({
 
 const editorBlockSchema = z.object({
   id: z.string(),
-  type: z.enum(["text", "image", "button", "divider", "html", "attachment"]),
+  type: z.enum(["text", "image", "button", "divider", "html", "attachment", "columns"]),
   content: z.string().max(8_000_000),
   props: z.record(z.string(), z.string()),
 })
@@ -73,6 +73,10 @@ export const smtpSendBatchSchema = z.object({
   blocks: z.array(editorBlockSchema).min(1),
   signature: z.string().max(SIGNATURE_MAX_CHARS).prefault(""),
   unsubscribeEmail: z.email(),
+  preheader: z.string().max(5_000).prefault(""),
+  postalAddress: z.string().max(2_000).prefault(""),
+  utmEnabled: z.boolean().prefault(false),
+  campaignName: z.string().max(500).prefault(""),
   contacts: z.array(
     z.object({
       email: z.email(),

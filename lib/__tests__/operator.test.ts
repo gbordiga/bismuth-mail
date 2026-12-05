@@ -95,14 +95,19 @@ describe("campaign draft persistence", () => {
   const draft = {
     name: "Welcome",
     subject: "Hello",
+    preheader: "",
     senderId: 1,
     listIds: [2, 3],
+    segmentId: null,
+    utmEnabled: false,
     htmlContent: "[]",
   }
 
   it("treats matching snapshots as clean and name/subject as required", () => {
     expect(isCampaignDraftDirty(draft, campaignDraftSnapshot(draft))).toBe(false)
     expect(isCampaignDraftDirty({ ...draft, subject: "Changed" }, campaignDraftSnapshot(draft))).toBe(true)
+    expect(isCampaignDraftDirty({ ...draft, preheader: "Peek" }, campaignDraftSnapshot(draft))).toBe(true)
+    expect(isCampaignDraftDirty({ ...draft, utmEnabled: true }, campaignDraftSnapshot(draft))).toBe(true)
     expect(canPersistCampaignDraft({ name: "  ", subject: "Hello" })).toBe(false)
     expect(canPersistCampaignDraft(draft)).toBe(true)
   })

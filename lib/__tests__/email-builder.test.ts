@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest"
-import { blockToHtml, buildFullHtml, isEmptyEditorHtml, sanitizeEditorHtml, type EditorBlock } from "@/lib/email-builder"
+import {
+  blockToHtml,
+  buildFullHtml,
+  isEmptyEditorHtml,
+  sanitizeEditorHtml,
+  type EditorBlock,
+} from "@/lib/email-builder"
 
 const TINY_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -138,8 +144,36 @@ describe("blockToHtml", () => {
     expect(blockToHtml(block({ type: "html", content: raw }))).toContain("<table>")
   })
 
+  it("renders two columns as a 50/50 table and drops nested or unsupported children", () => {
+    const html = blockToHtml(
+      block({
+        type: "columns",
+        content: JSON.stringify({
+          left: [
+            { id: "l", type: "text", content: "<p>Left</p>", props: {} },
+            { id: "bad", type: "html", content: "<script>alert(1)</script>", props: {} },
+            { id: "nested", type: "columns", content: "{}", props: {} },
+          ],
+          right: [
+            { id: "r", type: "button", content: "Go", props: { href: "https://example.com" } },
+            { id: "file", type: "attachment", content: "data:text/plain;base64,YQ==", props: {} },
+          ],
+        }),
+      }),
+    )
+    expect(html).toContain("<table")
+    expect(html).toContain('width="50%"')
+    expect(html).toContain("width:50%")
+    expect(html).toContain("<p>Left</p>")
+    expect(html).toContain("Go")
+    expect(html).toContain('href="https://example.com"')
+    expect(html).not.toContain("<script")
+    expect(html).not.toContain("data:text/plain")
+    expect(html.match(/<table/g)?.length).toBe(1)
+  })
+
   it("strips script tags from raw html blocks", () => {
-    const html = blockToHtml(block({ type: "html", content: '<p>Safe</p><script>alert(1)</script>' }))
+    const html = blockToHtml(block({ type: "html", content: "<p>Safe</p><script>alert(1)</script>" }))
     expect(html).toContain("Safe")
     expect(html).not.toContain("<script")
   })
@@ -180,6 +214,33 @@ describe("buildFullHtml", () => {
   it("includes unsubscribe link", () => {
     const html = buildFullHtml(blocks, "", "mailto:unsub@test.com")
     expect(html).toContain('href="mailto:unsub@test.com"')
+    expect(html).toContain("unsubscribe")
+  })
+
+  it("injects hidden preheader text before the body", () => {
+    const html = buildFullHtml(blocks, "", "mailto:unsub@test.com", { preheader: "See {{firstName}}" })
+    expect(html).toContain("display:none")
+    expect(html).toContain("See {{firstName}}")
+    expect(html.indexOf("See {{firstName}}")).toBeLessThan(html.indexOf("<p>Hello</p>"))
+  })
+
+  it("escapes markup in the preheader", () => {
+    const html = buildFullHtml(blocks, "", "mailto:unsub@test.com", { preheader: "<script>alert(1)</script>" })
+    expect(html).toContain("&lt;script&gt;")
+    expect(html).not.toContain("<script>")
+  })
+
+  it("shows the postal address above the unsubscribe link", () => {
+    const html = buildFullHtml(blocks, "", "mailto:unsub@test.com", { postalAddress: "1 Main St\nTown" })
+    expect(html).toContain("1 Main St<br />Town")
+    expect(html.indexOf("1 Main St")).toBeLessThan(html.indexOf("unsubscribe"))
+    expect(html).toContain('href="mailto:unsub@test.com"')
+  })
+
+  it("omits a blank preheader and postal address", () => {
+    const html = buildFullHtml(blocks, "", "mailto:unsub@test.com", { preheader: "   ", postalAddress: " " })
+    expect(html).not.toContain("display:none")
+    expect(html).not.toContain("1 Main")
     expect(html).toContain("unsubscribe")
   })
 

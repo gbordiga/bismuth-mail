@@ -1,4 +1,5 @@
 import { isValidEmail, normalizeEmail } from "@/lib/email"
+import { mergeTagLists, parseTagsCell } from "@/lib/tags"
 
 export function parseUnsubscribedFlag(value: string | undefined): boolean {
   const normalized = (value ?? "").trim().toLowerCase()
@@ -11,10 +12,17 @@ export interface ContactImportRow {
   lastName: string
   customData: Record<string, string>
   unsubscribed: boolean
+  tags: string[]
+}
+
+export interface ContactTagAssignment {
+  email: string
+  tags: string[]
 }
 
 export interface ContactImportPlan {
   toAdd: ContactImportRow[]
+  tagsByEmail: ContactTagAssignment[]
   invalid: number
   duplicatesInFile: number
   alreadyInList: number
@@ -28,6 +36,7 @@ export function planContactImport(args: {
     firstName?: number
     lastName?: number
     unsubscribed?: number
+    tags?: number
     custom: Record<string, number>
   }
   existingEmails: Iterable<string>
@@ -36,7 +45,8 @@ export function planContactImport(args: {
   const existing = new Set(Array.from(args.existingEmails, (email) => normalizeEmail(email)))
   const suppressed = new Set(Array.from(args.suppressedEmails, (email) => normalizeEmail(email)))
   const seenInFile = new Set<string>()
-  const toAdd: ContactImportRow[] = []
+  const tagsByEmail = new Map<string, string[]>()
+  const pending: Omit<ContactImportRow, "tags">[] = []
   let invalid = 0
   let duplicatesInFile = 0
   let alreadyInList = 0
@@ -48,6 +58,14 @@ export function planContactImport(args: {
       invalid++
       continue
     }
+
+    if (args.mapping.tags !== undefined) {
+      const rowTags = parseTagsCell(row[args.mapping.tags] ?? "")
+      if (rowTags.length > 0) {
+        tagsByEmail.set(email, mergeTagLists(tagsByEmail.get(email) ?? [], rowTags))
+      }
+    }
+
     if (seenInFile.has(email)) {
       duplicatesInFile++
       continue
@@ -68,7 +86,7 @@ export function planContactImport(args: {
       if (value) customData[name] = value
     }
 
-    toAdd.push({
+    pending.push({
       email,
       firstName: args.mapping.firstName !== undefined ? (row[args.mapping.firstName]?.trim() ?? "") : "",
       lastName: args.mapping.lastName !== undefined ? (row[args.mapping.lastName]?.trim() ?? "") : "",
@@ -79,5 +97,17 @@ export function planContactImport(args: {
     })
   }
 
-  return { toAdd, invalid, duplicatesInFile, alreadyInList, suppressedSkipped }
+  const toAdd = pending.map((row) => ({
+    ...row,
+    tags: tagsByEmail.get(row.email) ?? [],
+  }))
+
+  return {
+    toAdd,
+    tagsByEmail: [...tagsByEmail.entries()].map(([email, tags]) => ({ email, tags })),
+    invalid,
+    duplicatesInFile,
+    alreadyInList,
+    suppressedSkipped,
+  }
 }

@@ -8,6 +8,9 @@ export interface BackupPayload {
   newsletters: unknown[]
   sendLogs: unknown[]
   suppressedEmails: unknown[]
+  contactTags: unknown[]
+  segments: unknown[]
+  templates: unknown[]
 }
 
 export interface BackupDataV2 {
@@ -50,7 +53,10 @@ export function normalizeBackup(input: unknown): BackupData | null {
         dbSchemaVersion: typeof input.dbSchemaVersion === "number" ? input.dbSchemaVersion : 0,
         payload: {
           ...payload,
-          suppressedEmails: Array.isArray(payload.suppressedEmails) ? payload.suppressedEmails : [],
+          suppressedEmails: optionalRows(payload.suppressedEmails),
+          contactTags: optionalRows(payload.contactTags),
+          segments: optionalRows(payload.segments),
+          templates: optionalRows(payload.templates),
         },
       }
     }
@@ -72,6 +78,9 @@ export function normalizeBackup(input: unknown): BackupData | null {
           newsletters: input.newsletters,
           sendLogs: input.sendLogs,
           suppressedEmails: [],
+          contactTags: [],
+          segments: [],
+          templates: [],
         },
       }
     }
@@ -80,8 +89,14 @@ export function normalizeBackup(input: unknown): BackupData | null {
   return null
 }
 
-function asRecords(value: unknown[]): Record<string, unknown>[] {
-  return value.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+function optionalRows(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+function asRecords(value: unknown): Record<string, unknown>[] {
+  return optionalRows(value).filter(
+    (item): item is Record<string, unknown> => typeof item === "object" && item !== null,
+  )
 }
 
 function preferSentLog(current: Record<string, unknown>, previous: Record<string, unknown>): Record<string, unknown> {
@@ -105,6 +120,77 @@ function reviveDates(records: Record<string, unknown>[], fields: string[]): Reco
   })
 }
 
+function isSegmentFieldCondition(value: unknown): value is { name: string; op: "equals" | "contains"; value: string } {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    (value.op === "equals" || value.op === "contains") &&
+    typeof value.value === "string"
+  )
+}
+
+function withNewsletterDefaults(row: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...row,
+    preheader: typeof row.preheader === "string" ? row.preheader : "",
+    segmentId: typeof row.segmentId === "number" ? row.segmentId : null,
+    utmEnabled: typeof row.utmEnabled === "boolean" ? row.utmEnabled : false,
+  }
+}
+
+function withSenderDefaults(row: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...row,
+    postalAddress: typeof row.postalAddress === "string" ? row.postalAddress : "",
+  }
+}
+
+function normalizeContactTags(rows: unknown): Record<string, unknown>[] {
+  const byKey = new Map<string, Record<string, unknown>>()
+  for (const row of asRecords(rows)) {
+    const email = normalizeEmail(String(row.email ?? ""))
+    const tag = typeof row.tag === "string" ? row.tag.trim() : ""
+    if (!email || !tag) continue
+    const key = `${email}\u0000${tag}`
+    if (!byKey.has(key)) byKey.set(key, { ...row, email, tag })
+  }
+  return reviveDates([...byKey.values()], ["createdAt"])
+}
+
+function normalizeSegments(rows: unknown): Record<string, unknown>[] {
+  const segments = asRecords(rows).map((row) => {
+    const next: Record<string, unknown> = {
+      ...row,
+      listIds: Array.isArray(row.listIds) ? row.listIds.filter((id) => typeof id === "number") : [],
+      tags: Array.isArray(row.tags) ? row.tags.filter((tag) => typeof tag === "string") : [],
+      tagMatch: row.tagMatch === "all" ? "all" : "any",
+      subscription: row.subscription === "any" ? "any" : "subscribed",
+    }
+    if (isSegmentFieldCondition(row.fieldCondition)) {
+      next.fieldCondition = {
+        name: row.fieldCondition.name,
+        op: row.fieldCondition.op,
+        value: row.fieldCondition.value,
+      }
+    } else {
+      delete next.fieldCondition
+    }
+    return next
+  })
+  return reviveDates(segments, ["createdAt"])
+}
+
+function normalizeTemplates(rows: unknown): Record<string, unknown>[] {
+  const templates = asRecords(rows).map((row) => ({
+    ...row,
+    name: typeof row.name === "string" ? row.name : "",
+    subject: typeof row.subject === "string" ? row.subject : "",
+    preheader: typeof row.preheader === "string" ? row.preheader : "",
+    htmlContent: typeof row.htmlContent === "string" ? row.htmlContent : "",
+  }))
+  return reviveDates(templates, ["createdAt"])
+}
+
 export function prepareRestorePayload(payload: BackupPayload): BackupPayload {
   const suppressedByEmail = new Map<string, Record<string, unknown>>()
   for (const row of asRecords(payload.suppressedEmails)) {
@@ -119,11 +205,14 @@ export function prepareRestorePayload(payload: BackupPayload): BackupPayload {
     const email = normalizeEmail(String(contact.email ?? ""))
     const unsubscribed = Boolean(contact.unsubscribed) || suppressedByEmail.has(email)
     if (unsubscribed && email) {
-      suppressedByEmail.set(email, suppressedByEmail.get(email) ?? {
+      suppressedByEmail.set(
         email,
-        reason: "unsubscribed",
-        createdAt: new Date().toISOString(),
-      })
+        suppressedByEmail.get(email) ?? {
+          email,
+          reason: "unsubscribed",
+          createdAt: new Date().toISOString(),
+        },
+      )
     }
     return { ...contact, email, unsubscribed }
   })
@@ -142,11 +231,14 @@ export function prepareRestorePayload(payload: BackupPayload): BackupPayload {
   return {
     ...payload,
     smtpConfigs: reviveDates(asRecords(payload.smtpConfigs), ["createdAt"]),
-    senders: reviveDates(asRecords(payload.senders), ["createdAt"]),
+    senders: reviveDates(asRecords(payload.senders).map(withSenderDefaults), ["createdAt"]),
     emailLists: reviveDates(asRecords(payload.emailLists), ["createdAt"]),
     contacts: reviveDates(contacts, ["subscribedAt"]),
-    newsletters: reviveDates(asRecords(payload.newsletters), ["createdAt", "sentAt"]),
+    newsletters: reviveDates(asRecords(payload.newsletters).map(withNewsletterDefaults), ["createdAt", "sentAt"]),
     sendLogs: reviveDates([...logsByKey.values()], ["sentAt"]),
     suppressedEmails: reviveDates([...suppressedByEmail.values()], ["createdAt"]),
+    contactTags: normalizeContactTags(payload.contactTags),
+    segments: normalizeSegments(payload.segments),
+    templates: normalizeTemplates(payload.templates),
   }
 }

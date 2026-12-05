@@ -34,7 +34,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { downloadCsv, downloadJson } from "@/lib/csv"
 import { db, type Newsletter, type SendLog } from "@/lib/db"
-import { countUniqueActiveRecipients, loadSendLogsByNewsletter } from "@/lib/repositories/campaign-repository"
+import { countCampaignRecipients, loadSendLogsByNewsletter } from "@/lib/repositories/campaign-repository"
 import { campaignPhasePath, filterSendLogs } from "@/lib/operator"
 import { summarizeSendLogs } from "@/lib/send-engine"
 import {
@@ -157,7 +157,7 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
     const subscription = liveQuery(async () => {
       const campaign = await db.newsletters.get(campaignId)
       const logs = await loadSendLogsByNewsletter(campaignId)
-      const contacts = campaign ? await countUniqueActiveRecipients(campaign.listIds) : 0
+      const contacts = campaign ? await countCampaignRecipients(campaign.listIds, campaign.segmentId ?? null) : 0
       return { campaign: campaign ?? null, logs, contacts }
     }).subscribe({
       next: (value) => {

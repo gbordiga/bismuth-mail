@@ -1,7 +1,7 @@
 import Dexie, { type EntityTable } from "dexie"
 
 // --- Types ---
-export const DB_SCHEMA_VERSION = 7
+export const DB_SCHEMA_VERSION = 8
 
 export interface SmtpConfig {
   id?: number
@@ -22,6 +22,7 @@ export interface Sender {
   email: string
   replyTo: string
   unsubscribeEmail: string // recipients send an email here to unsubscribe
+  postalAddress: string
   smtpConfigId: number
   signature: string // HTML
   createdAt: Date
@@ -55,9 +56,12 @@ export interface Newsletter {
   id?: number
   name: string
   subject: string
+  preheader: string
   htmlContent: string
   senderId: number | null
   listIds: number[]
+  segmentId: number | null
+  utmEnabled: boolean
   status: "draft" | "sending" | "sent" | "sent_with_errors"
   sentAt: Date | null
   createdAt: Date
@@ -82,6 +86,39 @@ export interface SuppressedEmail {
   createdAt: Date
 }
 
+export interface ContactTag {
+  id?: number
+  email: string
+  tag: string
+  createdAt: Date
+}
+
+export interface SegmentFieldCondition {
+  name: string
+  op: "equals" | "contains"
+  value: string
+}
+
+export interface Segment {
+  id?: number
+  name: string
+  listIds: number[]
+  tags: string[]
+  tagMatch: "any" | "all"
+  subscription: "subscribed" | "any"
+  fieldCondition?: SegmentFieldCondition
+  createdAt: Date
+}
+
+export interface Template {
+  id?: number
+  name: string
+  subject: string
+  preheader: string
+  htmlContent: string
+  createdAt: Date
+}
+
 // --- Database ---
 
 const db = new Dexie("NewsletterApp") as Dexie & {
@@ -92,6 +129,9 @@ const db = new Dexie("NewsletterApp") as Dexie & {
   newsletters: EntityTable<Newsletter, "id">
   sendLogs: EntityTable<SendLog, "id">
   suppressedEmails: EntityTable<SuppressedEmail, "id">
+  contactTags: EntityTable<ContactTag, "id">
+  segments: EntityTable<Segment, "id">
+  templates: EntityTable<Template, "id">
 }
 
 db.version(1).stores({
@@ -213,8 +253,7 @@ db.version(6)
       }
 
       const preferCurrent =
-        (log.status === "sent" && prev.status !== "sent") ||
-        (log.status === prev.status && (log.id ?? 0) > prev.id)
+        (log.status === "sent" && prev.status !== "sent") || (log.status === prev.status && (log.id ?? 0) > prev.id)
 
       if (preferCurrent) {
         removeIds.push(prev.id)
@@ -270,7 +309,9 @@ db.version(7)
     const removeIds: number[] = []
 
     for (const log of logs) {
-      const email = String(log.contactEmail ?? "").trim().toLowerCase()
+      const email = String(log.contactEmail ?? "")
+        .trim()
+        .toLowerCase()
       const key = `${log.newsletterId}::${email}`
       const prev = keep.get(key)
       if (!prev) {
@@ -278,8 +319,7 @@ db.version(7)
         continue
       }
       const preferCurrent =
-        (log.status === "sent" && prev.status !== "sent") ||
-        (log.status === prev.status && (log.id ?? 0) > prev.id)
+        (log.status === "sent" && prev.status !== "sent") || (log.status === prev.status && (log.id ?? 0) > prev.id)
       if (preferCurrent) {
         removeIds.push(prev.id)
         keep.set(key, { id: log.id, status: log.status })
@@ -294,11 +334,44 @@ db.version(7)
 
     const remaining = logs.filter((log) => !removeIds.includes(log.id))
     for (const log of remaining) {
-      const email = String(log.contactEmail ?? "").trim().toLowerCase()
+      const email = String(log.contactEmail ?? "")
+        .trim()
+        .toLowerCase()
       if (email && email !== log.contactEmail) {
         await tx.table("sendLogs").update(log.id, { contactEmail: email })
       }
     }
+  })
+
+db.version(8)
+  .stores({
+    smtpConfigs: "++id, name, createdAt",
+    senders: "++id, name, email, smtpConfigId, createdAt",
+    emailLists: "++id, name, createdAt",
+    contacts: "++id, listId, email, subscribedAt, unsubscribed",
+    newsletters: "++id, name, status, createdAt",
+    sendLogs: "++id, newsletterId, [newsletterId+contactEmail], status",
+    suppressedEmails: "++id, &email, createdAt",
+    contactTags: "++id, email, &[email+tag], createdAt",
+    segments: "++id, name, createdAt",
+    templates: "++id, name, createdAt",
+  })
+  .upgrade(async (tx) => {
+    await tx
+      .table("newsletters")
+      .toCollection()
+      .modify((newsletter) => {
+        if (typeof newsletter.preheader !== "string") newsletter.preheader = ""
+        if (typeof newsletter.segmentId !== "number") newsletter.segmentId = null
+        if (typeof newsletter.utmEnabled !== "boolean") newsletter.utmEnabled = false
+      })
+
+    await tx
+      .table("senders")
+      .toCollection()
+      .modify((sender) => {
+        if (typeof sender.postalAddress !== "string") sender.postalAddress = ""
+      })
   })
 
 export { db }

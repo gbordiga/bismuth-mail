@@ -3,7 +3,7 @@
 import { createContext, useContext, useState, useRef, useCallback, useEffect, type ReactNode } from "react"
 import { db } from "@/lib/db"
 import { parseCampaignBlocks } from "@/lib/preview"
-import { getUniqueActiveContacts } from "@/lib/repositories/campaign-repository"
+import { resolveCampaignRecipients } from "@/lib/repositories/campaign-repository"
 import { upsertSendLog } from "@/lib/repositories/send-log-repository"
 import { normalizeEmail } from "@/lib/email"
 import {
@@ -156,7 +156,7 @@ export function SendingProvider({ children }: { children: ReactNode }) {
     setPhase("sending")
 
     const blocks = parseCampaignBlocks(newsletter.htmlContent)
-    const allContacts = await getUniqueActiveContacts(newsletter.listIds)
+    const allContacts = await resolveCampaignRecipients(newsletter.listIds, newsletter.segmentId ?? null)
 
     if (allContacts.length === 0) {
       toast.error("No active recipients found in the selected lists")
@@ -249,6 +249,10 @@ export function SendingProvider({ children }: { children: ReactNode }) {
             blocks,
             signature: sender.signature,
             unsubscribeEmail: unsubEmail,
+            preheader: newsletter.preheader ?? "",
+            postalAddress: sender.postalAddress ?? "",
+            utmEnabled: newsletter.utmEnabled ?? false,
+            campaignName: newsletter.name,
             contacts,
             delayMs,
             maxRetries: 2,

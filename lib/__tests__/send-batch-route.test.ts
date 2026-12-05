@@ -207,5 +207,43 @@ describe("POST /api/smtp/send-batch", () => {
       responseCode: 550,
     })
   })
+
+  it("sends the same preheader, postal address, and static UTM links as the preview renderer", async () => {
+    sendMailMock.mockResolvedValue({ accepted: ["alice@example.com"] })
+    const body = buildValidBody()
+    body.blocks = [
+      {
+        id: "b1",
+        type: "text",
+        content: "<p>Hello {{firstName}}</p>",
+        props: {},
+      },
+      {
+        id: "go",
+        type: "button",
+        content: "Open",
+        props: { href: "https://example.com/hello" },
+      },
+    ]
+    const req = buildRequest({
+      ...body,
+      preheader: "Preview {{firstName}}",
+      postalAddress: "1 Main St",
+      utmEnabled: true,
+      campaignName: "Spring Sale",
+    })
+    const res = await POST(req)
+    expect(res.status).toBe(200)
+
+    const html = sendMailMock.mock.calls[0][0].html as string
+    expect(html).toContain("display:none")
+    expect(html).toContain("Preview &lt;Alice&gt;")
+    expect(html).toContain("1 Main St")
+    expect(html).toContain("utm_source=bismuth")
+    expect(html).toContain("utm_medium=email")
+    expect(html).toContain("utm_campaign=spring-sale")
+    expect(html).toContain("mailto:unsubscribe@example.com")
+    expect(html).not.toMatch(/mailto:[^"]*utm_/)
+  })
 })
 

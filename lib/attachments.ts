@@ -1,3 +1,5 @@
+import { columnChildBlocks } from "@/lib/columns"
+
 export interface CampaignBlock {
   id: string
   type: string
@@ -53,11 +55,23 @@ export function imageContentId(blockId: string): string {
   return `img-${safe || "image"}`
 }
 
+function blocksWithColumnChildren(blocks: CampaignBlock[]): CampaignBlock[] {
+  const flattened: CampaignBlock[] = []
+  for (const block of blocks) {
+    flattened.push(block)
+    if (block.type !== "columns") continue
+    for (const child of columnChildBlocks(block.content)) {
+      flattened.push(child)
+    }
+  }
+  return flattened
+}
+
 export function collectMailAttachments(blocks: CampaignBlock[]): MailAttachment[] {
   const attachments: MailAttachment[] = []
   let fileCount = 0
 
-  for (const block of blocks) {
+  for (const block of blocksWithColumnChildren(blocks)) {
     const parsed = parseDataUrl(block.content)
     if (!parsed) continue
 
@@ -105,7 +119,7 @@ export function mergeCampaignBlocks<T extends CampaignBlock>(content: T[], attac
 export function listCampaignAttachments(blocks: CampaignBlock[]): AttachmentSummary[] {
   const items: AttachmentSummary[] = []
 
-  for (const block of blocks) {
+  for (const block of blocksWithColumnChildren(blocks)) {
     if (block.type === "image" && parseDataUrl(block.content)) {
       const size = Number(block.props.size)
       items.push({

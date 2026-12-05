@@ -116,7 +116,12 @@ function sanitizeLinkHref(rawUrl: string): string | null {
 
   try {
     const url = new URL(trimmed, window.location.origin)
-    if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:" || url.protocol === "tel:") {
+    if (
+      url.protocol === "http:" ||
+      url.protocol === "https:" ||
+      url.protocol === "mailto:" ||
+      url.protocol === "tel:"
+    ) {
       return url.href
     }
   } catch {
@@ -266,9 +271,18 @@ export function RichTextEditor({
 
   function handleKeyDown(e: React.KeyboardEvent) {
     const mod = e.ctrlKey || e.metaKey
-    if (mod && e.key === "b") { e.preventDefault(); exec("bold") }
-    if (mod && e.key === "i") { e.preventDefault(); exec("italic") }
-    if (mod && e.key === "u") { e.preventDefault(); exec("underline") }
+    if (mod && e.key === "b") {
+      e.preventDefault()
+      exec("bold")
+    }
+    if (mod && e.key === "i") {
+      e.preventDefault()
+      exec("italic")
+    }
+    if (mod && e.key === "u") {
+      e.preventDefault()
+      exec("underline")
+    }
     if (mod && e.key === "k") {
       e.preventDefault()
       saveSelection()
@@ -343,7 +357,17 @@ export function RichTextEditor({
             <TooltipProvider delayDuration={300}>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className={tb} onMouseDown={(e) => { e.preventDefault(); exec("bold") }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Bold"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("bold")
+                    }}
+                  >
                     <Bold className="size-3.5" />
                   </Button>
                 </TooltipTrigger>
@@ -351,7 +375,17 @@ export function RichTextEditor({
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className={tb} onMouseDown={(e) => { e.preventDefault(); exec("italic") }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Italic"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("italic")
+                    }}
+                  >
                     <Italic className="size-3.5" />
                   </Button>
                 </TooltipTrigger>
@@ -359,7 +393,17 @@ export function RichTextEditor({
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className={tb} onMouseDown={(e) => { e.preventDefault(); exec("underline") }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Underline"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("underline")
+                    }}
+                  >
                     <Underline className="size-3.5" />
                   </Button>
                 </TooltipTrigger>
@@ -367,7 +411,17 @@ export function RichTextEditor({
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className={tb} onMouseDown={(e) => { e.preventDefault(); exec("strikeThrough") }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Strikethrough"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("strikeThrough")
+                    }}
+                  >
                     <Strikethrough className="size-3.5" />
                   </Button>
                 </TooltipTrigger>
@@ -378,7 +432,14 @@ export function RichTextEditor({
 
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className={tb} onMouseDown={openLinkDialog}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Insert link"
+                    onMouseDown={openLinkDialog}
+                  >
                     <Link2 className="size-3.5" />
                   </Button>
                 </TooltipTrigger>
@@ -386,7 +447,17 @@ export function RichTextEditor({
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className={tb} onMouseDown={(e) => { e.preventDefault(); exec("insertUnorderedList") }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Bullet list"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("insertUnorderedList")
+                    }}
+                  >
                     <ListIcon className="size-3.5" />
                   </Button>
                 </TooltipTrigger>
@@ -397,7 +468,16 @@ export function RichTextEditor({
 
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className="h-7 px-1.5 text-xs font-bold" onMouseDown={(e) => { e.preventDefault(); exec("formatBlock", "h1") }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-1.5 text-xs font-bold"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("formatBlock", "h1")
+                    }}
+                  >
                     H1
                   </Button>
                 </TooltipTrigger>
@@ -405,7 +485,16 @@ export function RichTextEditor({
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className="h-7 px-1.5 text-xs font-bold" onMouseDown={(e) => { e.preventDefault(); exec("formatBlock", "h2") }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-1.5 text-xs font-bold"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("formatBlock", "h2")
+                    }}
+                  >
                     H2
                   </Button>
                 </TooltipTrigger>
@@ -413,7 +502,16 @@ export function RichTextEditor({
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className="h-7 px-1.5 text-xs font-bold" onMouseDown={(e) => { e.preventDefault(); exec("formatBlock", "h3") }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-1.5 text-xs font-bold"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("formatBlock", "h3")
+                    }}
+                  >
                     H3
                   </Button>
                 </TooltipTrigger>
@@ -424,7 +522,17 @@ export function RichTextEditor({
 
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className={tb} onMouseDown={(e) => { e.preventDefault(); exec("formatBlock", "p") }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Normal text"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("formatBlock", "p")
+                    }}
+                  >
                     <Pilcrow className="size-3.5" />
                   </Button>
                 </TooltipTrigger>
@@ -432,7 +540,17 @@ export function RichTextEditor({
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className={tb} onMouseDown={(e) => { e.preventDefault(); exec("removeFormat") }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Clear formatting"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("removeFormat")
+                    }}
+                  >
                     <RemoveFormatting className="size-3.5" />
                   </Button>
                 </TooltipTrigger>
@@ -451,6 +569,7 @@ export function RichTextEditor({
                   size="sm"
                   variant={mode === "visual" ? "secondary" : "ghost"}
                   className="h-7 w-7 p-0"
+                  aria-label="Visual mode"
                   onClick={switchToVisual}
                 >
                   <Eye className="size-3.5" />
@@ -465,6 +584,7 @@ export function RichTextEditor({
                   size="sm"
                   variant={mode === "source" ? "secondary" : "ghost"}
                   className="h-7 w-7 p-0"
+                  aria-label="Markdown mode"
                   onClick={switchToSource}
                 >
                   <Code className="size-3.5" />
@@ -479,6 +599,7 @@ export function RichTextEditor({
                   size="sm"
                   variant={mode === "html" ? "secondary" : "ghost"}
                   className="h-7 w-7 p-0"
+                  aria-label="Raw HTML mode"
                   onClick={switchToHtml}
                 >
                   <FileCode2 className="size-3.5" />
@@ -504,7 +625,10 @@ export function RichTextEditor({
             aria-label="Email body editor"
             aria-placeholder={placeholder}
             style={{ minHeight, maxHeight }}
-            onInput={() => { saveSelection(); emitChange() }}
+            onInput={() => {
+              saveSelection()
+              emitChange()
+            }}
             onKeyDown={handleKeyDown}
             onMouseUp={saveSelection}
             onKeyUp={saveSelection}
@@ -549,24 +673,38 @@ export function RichTextEditor({
           </DialogHeader>
           <div className="grid gap-3 py-2">
             <div className="grid gap-1.5">
-              <Label htmlFor="link-url" className="text-xs">URL</Label>
+              <Label htmlFor="link-url" className="text-xs">
+                URL
+              </Label>
               <Input
                 id="link-url"
                 value={linkUrl}
                 onChange={(e) => setLinkUrl(e.target.value)}
                 placeholder="https://example.com"
                 autoFocus
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); confirmLink() } }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault()
+                    confirmLink()
+                  }
+                }}
               />
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor="link-text" className="text-xs">Text (optional)</Label>
+              <Label htmlFor="link-text" className="text-xs">
+                Text (optional)
+              </Label>
               <Input
                 id="link-text"
                 value={linkText}
                 onChange={(e) => setLinkText(e.target.value)}
                 placeholder="Link text"
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); confirmLink() } }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault()
+                    confirmLink()
+                  }
+                }}
               />
             </div>
           </div>

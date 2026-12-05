@@ -1,14 +1,15 @@
 import DOMPurify from "isomorphic-dompurify"
 import { imageContentId, parseDataUrl } from "@/lib/attachments"
+import { parseColumnsContent, type ColumnChildBlock } from "@/lib/columns"
 
-export type BlockType = "text" | "image" | "button" | "divider" | "html" | "attachment"
+export type BlockType = "text" | "image" | "button" | "divider" | "html" | "attachment" | "columns"
 
 export function escapeHtmlAttribute(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+}
+
+function escapeHtmlText(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 
 const EDITOR_ALLOWED_TAGS = [
@@ -116,7 +117,10 @@ function editorPlainText(html: string): string {
   // Drop stray brackets from unclosed prefixes such as "<script".
   text = text.replace(/[<>]/g, "")
 
-  return text.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim()
+  return text
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
 }
 
 export function isEmptyEditorHtml(html: string): boolean {
@@ -155,19 +159,72 @@ export function blockToHtml(block: EditorBlock, preview = false): string {
       return sanitizeEmailHtml(block.content)
     case "attachment":
       return ""
+    case "columns":
+      return columnsToHtml(block.content, preview)
   }
+}
+
+function columnChildrenHtml(children: ColumnChildBlock[], preview: boolean): string {
+  return children
+    .map((child) => blockToHtml({ ...child, type: child.type }, preview))
+    .filter(Boolean)
+    .join("\n")
+}
+
+function columnsToHtml(content: string, preview: boolean): string {
+  const columns = parseColumnsContent(content)
+  const left = columnChildrenHtml(columns.left, preview)
+  const right = columnChildrenHtml(columns.right, preview)
+  if (!left && !right) return ""
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;"><tr><td width="50%" valign="top" style="width:50%;vertical-align:top;padding-right:8px;">${left}</td><td width="50%" valign="top" style="width:50%;vertical-align:top;padding-left:8px;">${right}</td></tr></table>`
+}
+
+export interface FullHtmlOptions {
+  preview?: boolean
+  preheader?: string
+  postalAddress?: string
+}
+
+function readFullHtmlOptions(previewOrOptions?: boolean | FullHtmlOptions): {
+  preview: boolean
+  preheader: string
+  postalAddress: string
+} {
+  if (typeof previewOrOptions === "object" && previewOrOptions) {
+    return {
+      preview: previewOrOptions.preview ?? false,
+      preheader: previewOrOptions.preheader ?? "",
+      postalAddress: previewOrOptions.postalAddress ?? "",
+    }
+  }
+  return { preview: previewOrOptions ?? false, preheader: "", postalAddress: "" }
+}
+
+function preheaderHtml(preheader: string): string {
+  if (!preheader.trim()) return ""
+  return `<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;color:#ffffff;">${escapeHtmlText(preheader)}</div>`
+}
+
+function postalAddressHtml(postalAddress: string): string {
+  const trimmed = postalAddress.trim()
+  if (!trimmed) return ""
+  const html = escapeHtmlText(postalAddress).replace(/\r\n|\r|\n/g, "<br />")
+  return `<p>${html}</p>`
 }
 
 export function buildFullHtml(
   blocks: EditorBlock[],
   senderSig: string,
   unsubscribeHref: string,
-  preview = false,
+  previewOrOptions: boolean | FullHtmlOptions = false,
 ): string {
+  const options = readFullHtmlOptions(previewOrOptions)
   const body = blocks
-    .map((b) => blockToHtml(b, preview))
+    .map((b) => blockToHtml(b, options.preview))
     .filter(Boolean)
     .join("\n")
+  const hiddenPreheader = preheaderHtml(options.preheader)
+  const address = postalAddressHtml(options.postalAddress)
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -188,10 +245,12 @@ export function buildFullHtml(
 <body>
 <div class="email-wrapper">
   <div class="email-body">
+    ${hiddenPreheader}
     ${body}
   </div>
   ${senderSig ? `<div style="padding: 16px 24px; border-top: 1px solid #e5e7eb;">${sanitizeEmailHtml(senderSig)}</div>` : ""}
   <div class="email-footer">
+    ${address}
     <p>To unsubscribe, <a href="${escapeHtmlAttribute(unsubscribeHref)}">click here to send an unsubscribe request</a>.</p>
   </div>
 </div>

@@ -1,9 +1,10 @@
 "use client"
 
 import { useState, useEffect, useCallback, useRef, type ReactNode } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useDbQuery } from "@/hooks/use-db-table"
-import { db, type Newsletter, type Sender, type EmailList, type Contact } from "@/lib/db"
+import { db, type Newsletter, type Sender, type EmailList, type Contact, type Segment, type Template } from "@/lib/db"
 import { useCampaignLeaveGuard } from "@/components/campaign-leave-context"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -34,22 +35,30 @@ import {
   Code,
   ChevronDown,
   Braces,
+  Columns2,
   Upload,
   Paperclip,
   Plus,
   Send,
   Trash2,
   X,
+  LayoutTemplate,
+  BookmarkPlus,
+  Save,
+  CircleQuestionMark,
+  Mail,
+  Users,
+  Funnel,
+  TextQuote,
+  Link2,
+  type LucideIcon,
 } from "lucide-react"
 import { toast } from "sonner"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { ColumnsBlockEditor } from "@/components/columns-block-editor"
 import { RichTextEditor } from "@/components/rich-text-editor"
+import { Switch } from "@/components/ui/switch"
 
 import { cn } from "@/lib/utils"
 import { type BlockType, type EditorBlock, isEmptyEditorHtml } from "@/lib/email-builder"
@@ -64,12 +73,10 @@ import {
   parseDataUrl,
   splitCampaignBlocks,
 } from "@/lib/attachments"
-import { buildCampaignPreviewHtml, buildCampaignPreviewSubject } from "@/lib/preview"
-import {
-  countUniqueActiveRecipients,
-  getUniqueActiveContacts,
-  saveCampaignDraft,
-} from "@/lib/repositories/campaign-repository"
+import { serializeColumnsContent } from "@/lib/columns"
+import { buildCampaignPreviewHtml, buildCampaignPreviewPreheader, buildCampaignPreviewSubject } from "@/lib/preview"
+import { resolveCampaignRecipients, saveCampaignDraft } from "@/lib/repositories/campaign-repository"
+import { blocksForTemplate, ensureDefaultTemplates } from "@/lib/templates"
 import {
   campaignDraftSnapshot,
   campaignLeaveAction,
@@ -115,6 +122,8 @@ function createBlock(type: BlockType): EditorBlock {
       return { id: generateId(), type, content: "", props: { color: "#e5e7eb", thickness: "1" } }
     case "html":
       return { id: generateId(), type, content: "<div>\n  \n</div>", props: {} }
+    case "columns":
+      return { id: generateId(), type, content: serializeColumnsContent({ left: [], right: [] }), props: {} }
     case "attachment":
       return { id: generateId(), type, content: "", props: { filename: "", mimeType: "", size: "0" } }
   }
@@ -144,21 +153,32 @@ function FilePickerButton({
   iconOnly?: boolean
   icon?: typeof Upload
 }) {
+  const picker = (
+    <label htmlFor={id} className="cursor-pointer">
+      <Button
+        variant={iconOnly ? "ghost" : "outline"}
+        size={iconOnly ? "icon" : "sm"}
+        className={iconOnly ? "size-8" : undefined}
+        asChild
+      >
+        <span className={iconOnly ? "flex items-center justify-center" : undefined}>
+          <Icon className="size-3.5" />
+          {iconOnly ? <span className="sr-only">{label}</span> : label}
+        </span>
+      </Button>
+    </label>
+  )
+
   return (
     <>
-      <label htmlFor={id} className="cursor-pointer">
-        <Button
-          variant={iconOnly ? "ghost" : "outline"}
-          size={iconOnly ? "icon" : "sm"}
-          className={iconOnly ? "size-8" : undefined}
-          asChild
-        >
-          <span className={iconOnly ? "flex items-center justify-center" : undefined}>
-            <Icon className={iconOnly ? "size-3.5" : "mr-1 size-3.5"} />
-            {iconOnly ? <span className="sr-only">{label}</span> : label}
-          </span>
-        </Button>
-      </label>
+      {iconOnly ? (
+        <Tooltip>
+          <TooltipTrigger asChild>{picker}</TooltipTrigger>
+          <TooltipContent>{label}</TooltipContent>
+        </Tooltip>
+      ) : (
+        picker
+      )}
       <input
         id={id}
         type="file"
@@ -177,27 +197,52 @@ function FilePickerButton({
 
 type ContentBlockType = Exclude<BlockType, "attachment">
 
+function FieldHint({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button type="button" variant="ghost" size="icon" className="size-6 text-muted-foreground" aria-label={label}>
+          <CircleQuestionMark className="size-3.5" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="max-w-64 text-left">
+        {children}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
 function ComposeRow({
   label,
   htmlFor,
   align = "center",
+  icon: Icon,
+  hint,
+  hintLabel,
   children,
 }: {
   label: string
   htmlFor?: string
   align?: "center" | "start"
+  icon?: LucideIcon
+  hint?: ReactNode
+  hintLabel?: string
   children: ReactNode
 }) {
   return (
     <div
       className={cn(
-        "grid grid-cols-[3.75rem_minmax(0,1fr)] gap-3 border-b px-4 py-1.5",
-        align === "start" ? "items-start" : "items-center",
+        "grid grid-cols-1 gap-1 border-b px-4 py-2 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-3 sm:py-1.5",
+        align === "start" ? "sm:items-start" : "sm:items-center",
       )}
     >
-      <label htmlFor={htmlFor} className={cn("text-sm text-muted-foreground", align === "start" && "pt-1.5")}>
-        {label}
-      </label>
+      <div className={cn("flex min-w-0 items-center gap-1.5 text-muted-foreground", align === "start" && "sm:pt-1")}>
+        {Icon ? <Icon className="size-3.5 shrink-0" aria-hidden /> : null}
+        <label htmlFor={htmlFor} className="shrink-0 text-sm whitespace-nowrap">
+          {label}
+        </label>
+        {hint ? <FieldHint label={hintLabel ?? `About ${label}`}>{hint}</FieldHint> : null}
+      </div>
       <div className="min-w-0">{children}</div>
     </div>
   )
@@ -241,18 +286,29 @@ function ComposeToField({
               {!item.missing && listCounts[item.id] != null && (
                 <span className="shrink-0 text-primary/70">{listCounts[item.id]}</span>
               )}
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-6 shrink-0 text-primary/70 hover:text-destructive"
-                aria-label={`Remove ${item.name}`}
-                onClick={() => onToggle(item.id)}
-              >
-                <X className="size-3" />
-              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-6 shrink-0 text-primary/70 hover:text-destructive"
+                    aria-label={`Remove ${item.name}`}
+                    onClick={() => onToggle(item.id)}
+                  >
+                    <X className="size-3" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Remove {item.name}</TooltipContent>
+              </Tooltip>
             </span>
           ))}
-          <span className={cn("text-xs", recipientCount === 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
+          <span
+            className={cn(
+              "text-xs",
+              recipientCount === 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
+            )}
+          >
             {recipientCount === 1 ? "1 recipient" : `${recipientCount} recipients`}
           </span>
         </div>
@@ -276,9 +332,7 @@ function ComposeToField({
                   onClick={() => onToggle(list.id!)}
                 >
                   <span className="min-w-0 truncate">{list.name}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {listCounts[list.id!] ?? 0} contacts
-                  </span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{listCounts[list.id!] ?? 0} contacts</span>
                 </button>
               ))}
             </div>
@@ -420,8 +474,7 @@ function BlockEditor({
     return (
       <BlockChrome
         canInsertField={
-          (block.type === "text" || block.type === "html" || block.type === "button") &&
-          mergeFields.length > 0
+          (block.type === "text" || block.type === "html" || block.type === "button") && mergeFields.length > 0
         }
         mergeFields={mergeFields}
         onInsertField={(field) => insertMergeField(block.id, field)}
@@ -470,16 +523,16 @@ function BlockEditor({
 
   return (
     <div className="flex min-h-[320px] flex-col">
-        {blocks.length === 0 && (
-          <p className="px-4 py-12 text-sm text-muted-foreground">Start writing, or add an image or button.</p>
-        )}
-        {blocks.map((block, idx) => (
+      {blocks.length === 0 && (
+        <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">
+          <p className="text-sm font-medium">No blocks yet</p>
+          <p className="text-sm text-muted-foreground">Add text, an image, a button, or columns.</p>
+        </div>
+      )}
+      {blocks.map((block, idx) => (
         <div
           key={block.id}
-          className={cn(
-            "group px-3 py-2",
-            activeBlockId === block.id ? "bg-muted/15" : "hover:bg-muted/10",
-          )}
+          className={cn("group px-3 py-2", activeBlockId === block.id ? "bg-muted/15" : "hover:bg-muted/10")}
           onClick={() => setActiveBlockId(block.id)}
         >
           <div>
@@ -702,16 +755,23 @@ function BlockEditor({
                 placeholder="<div>Your raw HTML...</div>"
               />
             )}
+            {block.type === "columns" && (
+              <ColumnsBlockEditor
+                content={block.content}
+                mergeFields={mergeFields}
+                onChange={(content) => updateBlock(block.id, { content })}
+              />
+            )}
           </div>
         </div>
-        ))}
+      ))}
 
       <div className="flex flex-wrap items-center gap-2 border-t px-3 py-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm">
-              <Plus className="mr-1 size-3.5" />
-              Add
+            <Button type="button" variant="outline" size="sm">
+              <Plus className="size-3.5" />
+              Add block
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
@@ -734,6 +794,10 @@ function BlockEditor({
             <DropdownMenuItem onClick={() => addBlock("html")}>
               <Code className="size-3.5" />
               HTML
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => addBlock("columns")}>
+              <Columns2 className="size-3.5" />
+              Columns
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -801,15 +865,21 @@ function CampaignAttachments({
         >
           <Paperclip className="size-3 shrink-0 text-muted-foreground" />
           <span className="min-w-0 truncate">{item.props.filename || "Untitled file"}</span>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
-            aria-label={`Remove ${item.props.filename || "attachment"}`}
-            onClick={() => setAttachments(attachments.filter((current) => current.id !== item.id))}
-          >
-            <X className="size-3" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
+                aria-label={`Remove ${item.props.filename || "attachment"}`}
+                onClick={() => setAttachments(attachments.filter((current) => current.id !== item.id))}
+              >
+                <X className="size-3" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Remove {item.props.filename || "attachment"}</TooltipContent>
+          </Tooltip>
         </span>
       ))}
     </div>
@@ -819,18 +889,23 @@ function CampaignAttachments({
 export function CampaignCompose({ campaignId }: { campaignId: number | null }) {
   const router = useRouter()
   const loadComposeData = useCallback(async () => {
-    const [senders, lists, newsletter] = await Promise.all([
+    if (campaignId == null) await ensureDefaultTemplates()
+    const [senders, lists, newsletter, segments, templates] = await Promise.all([
       db.senders.toArray(),
       db.emailLists.toArray(),
       campaignId != null ? db.newsletters.get(campaignId) : Promise.resolve(undefined),
+      db.segments.orderBy("createdAt").reverse().toArray(),
+      campaignId == null ? db.templates.orderBy("createdAt").reverse().toArray() : Promise.resolve([]),
     ])
-    return { senders, lists, newsletter: newsletter ?? null }
+    return { senders, lists, newsletter: newsletter ?? null, segments, templates }
   }, [campaignId])
 
   const { data, error, loading } = useDbQuery(loadComposeData, {
     senders: [] as Sender[],
     lists: [] as EmailList[],
     newsletter: null as Newsletter | null,
+    segments: [] as Segment[],
+    templates: [] as Template[],
   })
 
   useEffect(() => {
@@ -855,6 +930,8 @@ export function CampaignCompose({ campaignId }: { campaignId: number | null }) {
       newsletter={data.newsletter}
       senders={data.senders}
       lists={data.lists}
+      segments={data.segments}
+      templates={data.templates}
     />
   )
 }
@@ -864,23 +941,33 @@ function CampaignComposeForm({
   newsletter,
   senders,
   lists,
+  segments,
+  templates: initialTemplates,
 }: {
   campaignId: number | null
   newsletter: Newsletter | null
   senders: Sender[]
   lists: EmailList[]
+  segments: Segment[]
+  templates: Template[]
 }) {
   const router = useRouter()
   const initialBlocks = blocksFromNewsletter(newsletter)
   const initialName = newsletter?.name ?? ""
   const initialSubject = newsletter?.subject ?? ""
+  const initialPreheader = newsletter?.preheader ?? ""
   const initialSenderId = newsletter?.senderId ?? senders[0]?.id ?? null
   const initialListIds = newsletter?.listIds ?? []
+  const initialSegmentId = newsletter?.segmentId ?? null
+  const initialUtmEnabled = newsletter?.utmEnabled ?? false
   const initialDraft: CampaignDraftFields = {
     name: initialName,
     subject: initialSubject,
+    preheader: initialPreheader,
     senderId: initialSenderId,
     listIds: initialListIds,
+    segmentId: initialSegmentId,
+    utmEnabled: initialUtmEnabled,
     htmlContent: JSON.stringify(initialBlocks),
   }
   const initialBaseline = campaignDraftSnapshot(initialDraft)
@@ -889,11 +976,17 @@ function CampaignComposeForm({
   const [previewOpen, setPreviewOpen] = useState(false)
   const [name, setName] = useState(initialName)
   const [subject, setSubject] = useState(initialSubject)
+  const [preheader, setPreheader] = useState(initialPreheader)
   const [senderId, setSenderId] = useState<number | null>(initialSenderId)
   const [selectedListIds, setSelectedListIds] = useState<number[]>(initialListIds)
+  const [segmentId, setSegmentId] = useState<number | null>(initialSegmentId)
+  const [utmEnabled, setUtmEnabled] = useState(initialUtmEnabled)
+  const [templates, setTemplates] = useState<Template[]>(initialTemplates)
+  const [templateDialogOpen, setTemplateDialogOpen] = useState(false)
   const [blocks, setBlocks] = useState<EditorBlock[]>(initialBlocks)
   const [previewHtml, setPreviewHtml] = useState("")
   const [previewSubject, setPreviewSubject] = useState("")
+  const [previewPreheader, setPreviewPreheader] = useState("")
   const [previewContacts, setPreviewContacts] = useState<Contact[]>([])
   const [previewContactEmail, setPreviewContactEmail] = useState("")
   const [saveStatus, setSaveStatus] = useState<"clean" | "dirty" | "saving" | "saved">("clean")
@@ -939,13 +1032,13 @@ function CampaignComposeForm({
   useEffect(() => {
     if (selectedListIds.length === 0) return
     let cancelled = false
-    void countUniqueActiveRecipients(selectedListIds).then((count) => {
-      if (!cancelled) setRecipientCount(count)
+    void resolveCampaignRecipients(selectedListIds, segmentId).then((contacts) => {
+      if (!cancelled) setRecipientCount(contacts.length)
     })
     return () => {
       cancelled = true
     }
-  }, [selectedListIds])
+  }, [selectedListIds, segmentId])
 
   const visibleRecipientCount = selectedListIds.length === 0 ? 0 : recipientCount
 
@@ -963,8 +1056,11 @@ function CampaignComposeForm({
     return {
       name,
       subject,
+      preheader,
       senderId,
       listIds: selectedListIds,
+      segmentId,
+      utmEnabled,
       htmlContent: JSON.stringify(nextBlocks),
     }
   }
@@ -981,8 +1077,11 @@ function CampaignComposeForm({
       const draft: CampaignDraftFields = {
         name: draftRef.current.name,
         subject: draftRef.current.subject,
+        preheader: draftRef.current.preheader,
         senderId: draftRef.current.senderId,
         listIds: draftRef.current.listIds,
+        segmentId: draftRef.current.segmentId,
+        utmEnabled: draftRef.current.utmEnabled,
         htmlContent: draftRef.current.htmlContent,
       }
       if (!canPersistCampaignDraft(draft)) {
@@ -1006,9 +1105,12 @@ function CampaignComposeForm({
           id,
           name: draft.name,
           subject: draft.subject,
+          preheader: draft.preheader,
           htmlContent: draft.htmlContent,
           senderId: draft.senderId,
           listIds: draft.listIds,
+          segmentId: draft.segmentId,
+          utmEnabled: draft.utmEnabled,
           status: "draft",
           sentAt: null,
           createdAt: new Date(),
@@ -1046,10 +1148,7 @@ function CampaignComposeForm({
   useCampaignLeaveGuard(async () => {
     if (readOnly) return true
     const draft = currentDraft()
-    const action = campaignLeaveAction(
-      isCampaignDraftDirty(draft, baselineRef.current),
-      canPersistCampaignDraft(draft),
-    )
+    const action = campaignLeaveAction(isCampaignDraftDirty(draft, baselineRef.current), canPersistCampaignDraft(draft))
     if (action === "confirm") {
       return new Promise<boolean>((resolve) => {
         leaveResolveRef.current = resolve
@@ -1064,8 +1163,11 @@ function CampaignComposeForm({
     const draft: CampaignDraftFields = {
       name,
       subject,
+      preheader,
       senderId,
       listIds: selectedListIds,
+      segmentId,
+      utmEnabled,
       htmlContent: JSON.stringify(blocks),
     }
     if (!isCampaignDraftDirty(draft, baseline)) return
@@ -1074,7 +1176,7 @@ function CampaignComposeForm({
       void persistDraftRef.current({ silent: true })
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [readOnly, name, subject, senderId, selectedListIds, blocks, baseline])
+  }, [readOnly, name, subject, preheader, senderId, selectedListIds, segmentId, utmEnabled, blocks, baseline])
 
   useEffect(() => {
     return () => {
@@ -1085,9 +1187,12 @@ function CampaignComposeForm({
         id: draft.editingId ?? undefined,
         name: draft.name,
         subject: draft.subject,
+        preheader: draft.preheader,
         htmlContent: draft.htmlContent,
         senderId: draft.senderId,
         listIds: draft.listIds,
+        segmentId: draft.segmentId,
+        utmEnabled: draft.utmEnabled,
       })
     }
   }, [])
@@ -1102,7 +1207,7 @@ function CampaignComposeForm({
     }
     window.addEventListener("beforeunload", onBeforeUnload)
     return () => window.removeEventListener("beforeunload", onBeforeUnload)
-  }, [readOnly, name, subject, senderId, selectedListIds, blocks])
+  }, [readOnly, name, subject, preheader, senderId, selectedListIds, segmentId, utmEnabled, blocks])
 
   async function handleReviewAndSend() {
     const ok = await persistDraft()
@@ -1117,37 +1222,79 @@ function CampaignComposeForm({
     setLeaveConfirmOpen(false)
   }
 
-  async function showPreview() {
+  function previewInput(contact: Contact | undefined) {
     const sender = senders.find((s) => s.id === senderId)
-    const contacts = selectedListIds.length > 0 ? await getUniqueActiveContacts(selectedListIds) : []
+    return {
+      blocks,
+      signature: sender?.signature || "",
+      unsubscribeEmail: sender?.unsubscribeEmail || sender?.email || "unsubscribe@example.com",
+      contact,
+      preheader,
+      postalAddress: sender?.postalAddress ?? "",
+      utmEnabled,
+      campaignName: name,
+    }
+  }
+
+  function blocksFromTemplate(template: Template): EditorBlock[] {
+    try {
+      const parsed = JSON.parse(template.htmlContent) as EditorBlock[]
+      if (!Array.isArray(parsed) || parsed.length === 0) return [createBlock("text")]
+      return normalizeBlocks(blocksForTemplate(parsed))
+    } catch {
+      return [createBlock("text")]
+    }
+  }
+
+  function applyTemplate(template: Template) {
+    setSubject(template.subject)
+    setPreheader(template.preheader ?? "")
+    setBlocks(blocksFromTemplate(template))
+    setName((current) => (current.trim() ? current : template.name))
+    setTemplateDialogOpen(false)
+    toast.success(`Started from "${template.name}"`)
+  }
+
+  async function handleSaveTemplate() {
+    if (!canPersistCampaignDraft({ name, subject })) {
+      toast.error("Name and subject are required")
+      return
+    }
+    const template = {
+      name: name.trim(),
+      subject: subject.trim(),
+      preheader,
+      htmlContent: JSON.stringify(blocksForTemplate(blocks)),
+      createdAt: new Date(),
+    }
+    const id = await db.templates.add(template)
+    setTemplates((current) => [{ ...template, id: Number(id) }, ...current])
+    toast.success("Saved as template")
+  }
+
+  async function handleDeleteTemplate(id: number) {
+    await db.templates.delete(id)
+    setTemplates((current) => current.filter((template) => template.id !== id))
+    toast.success("Template deleted")
+  }
+
+  async function showPreview() {
+    const contacts = selectedListIds.length > 0 ? await resolveCampaignRecipients(selectedListIds, segmentId) : []
     const selected = contacts.find((contact) => contact.email === previewContactEmail) ?? contacts[0]
     setPreviewContacts(contacts)
     setPreviewContactEmail(selected?.email ?? "")
-    setPreviewHtml(
-      buildCampaignPreviewHtml({
-        blocks,
-        signature: sender?.signature || "",
-        unsubscribeEmail: sender?.unsubscribeEmail || sender?.email || "unsubscribe@example.com",
-        contact: selected,
-      }),
-    )
+    setPreviewHtml(buildCampaignPreviewHtml(previewInput(selected)))
     setPreviewSubject(buildCampaignPreviewSubject(subject, selected))
+    setPreviewPreheader(buildCampaignPreviewPreheader(preheader, selected))
     setPreviewOpen(true)
   }
 
   function updatePreviewContact(email: string) {
-    const sender = senders.find((s) => s.id === senderId)
     const selected = previewContacts.find((contact) => contact.email === email)
     setPreviewContactEmail(email)
-    setPreviewHtml(
-      buildCampaignPreviewHtml({
-        blocks,
-        signature: sender?.signature || "",
-        unsubscribeEmail: sender?.unsubscribeEmail || sender?.email || "unsubscribe@example.com",
-        contact: selected,
-      }),
-    )
+    setPreviewHtml(buildCampaignPreviewHtml(previewInput(selected)))
     setPreviewSubject(buildCampaignPreviewSubject(subject, selected))
+    setPreviewPreheader(buildCampaignPreviewPreheader(preheader, selected))
   }
 
   function toggleListSelection(listId: number) {
@@ -1163,11 +1310,21 @@ function CampaignComposeForm({
         <DialogHeader>
           <DialogTitle>Email Preview</DialogTitle>
         </DialogHeader>
-        {previewSubject && (
-          <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
-            <span className="text-muted-foreground">Subject: </span>
-            {previewSubject}
-          </p>
+        {(previewSubject || previewPreheader) && (
+          <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+            {previewSubject && (
+              <p>
+                <span className="text-muted-foreground">Subject: </span>
+                {previewSubject}
+              </p>
+            )}
+            {previewPreheader && (
+              <p className={previewSubject ? "mt-1" : undefined}>
+                <span className="text-muted-foreground">Preview: </span>
+                {previewPreheader}
+              </p>
+            )}
+          </div>
         )}
         {previewAttachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
@@ -1223,40 +1380,58 @@ function CampaignComposeForm({
             : "This campaign was already sent. Reset to draft from Send to edit."}
         </p>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Input
-            id="nl-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Untitled campaign"
-            aria-label="Campaign name"
-            disabled={readOnly}
-            className="h-9 border-0 bg-transparent px-0 text-xl font-semibold shadow-none focus-visible:ring-0"
-          />
-        </div>
-        <div className="action-cluster">
-          {saveStatusLabel && !readOnly && <span className="text-sm text-muted-foreground">{saveStatusLabel}</span>}
-          <Button variant="outline" onClick={() => void showPreview()}>
-            <Eye className="mr-2 size-4" />
-            Preview
-          </Button>
+      <div className="flex flex-col gap-3">
+        <Input
+          id="nl-name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Untitled campaign"
+          aria-label="Campaign name"
+          disabled={readOnly}
+          className="h-9 border-0 bg-transparent px-0 text-xl font-semibold shadow-none focus-visible:ring-0"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="action-cluster">
+            {campaignId == null && (
+              <Button type="button" variant="outline" onClick={() => setTemplateDialogOpen(true)}>
+                <LayoutTemplate className="size-4" />
+                From template
+              </Button>
+            )}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button type="button" variant="outline" onClick={() => void handleSaveTemplate()}>
+                  <BookmarkPlus className="size-4" />
+                  Save as template
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="max-w-64 text-left">
+                Copies this content into a template and drops attachments. A template is not a sendable campaign.
+              </TooltipContent>
+            </Tooltip>
+            <Button type="button" variant="outline" onClick={() => void showPreview()}>
+              <Eye className="size-4" />
+              Preview
+            </Button>
+          </div>
           {!readOnly && (
-            <>
-              <Button variant="outline" onClick={() => void persistDraft()}>
+            <div className="action-cluster ml-auto w-full justify-end sm:w-auto">
+              {saveStatusLabel && <span className="text-sm text-muted-foreground">{saveStatusLabel}</span>}
+              <Button type="button" variant="outline" onClick={() => void persistDraft()}>
+                <Save className="size-4" />
                 Save
               </Button>
-              <Button onClick={() => void handleReviewAndSend()}>
-                <Send className="mr-2 size-4" />
+              <Button type="button" onClick={() => void handleReviewAndSend()}>
+                <Send className="size-4" />
                 Review & Send
               </Button>
-            </>
+            </div>
           )}
         </div>
       </div>
 
       <div className={cn("overflow-hidden rounded-xl border bg-card", readOnly && "pointer-events-none opacity-80")}>
-        <ComposeRow label="From">
+        <ComposeRow label="From" icon={Mail}>
           <Select value={senderId ? String(senderId) : ""} onValueChange={(v) => setSenderId(parseInt(v))}>
             <SelectTrigger className="h-8 w-full border-0 px-0 shadow-none focus-visible:ring-0">
               <SelectValue placeholder="Select sender" />
@@ -1270,7 +1445,7 @@ function CampaignComposeForm({
             </SelectContent>
           </Select>
         </ComposeRow>
-        <ComposeRow label="To" align="start">
+        <ComposeRow label="To" icon={Users} align="start">
           <ComposeToField
             lists={lists}
             selectedListIds={selectedListIds}
@@ -1279,7 +1454,41 @@ function CampaignComposeForm({
             recipientCount={visibleRecipientCount}
           />
         </ComposeRow>
-        <ComposeRow label="Subject" htmlFor="nl-subject">
+        <ComposeRow
+          label="Segment"
+          htmlFor="nl-segment"
+          icon={Funnel}
+          hint="Filters the chosen lists. It does not replace them."
+          hintLabel="About segments"
+        >
+          <div className="flex min-w-0 flex-col items-stretch gap-1 sm:flex-row sm:items-center sm:gap-2">
+            <Select
+              value={
+                segmentId != null && segments.some((segment) => segment.id === segmentId) ? String(segmentId) : "all"
+              }
+              onValueChange={(value) => setSegmentId(value === "all" ? null : Number(value))}
+            >
+              <SelectTrigger
+                id="nl-segment"
+                className="h-8 w-full min-w-0 border-0 px-0 shadow-none focus-visible:ring-0 sm:flex-1"
+              >
+                <SelectValue placeholder="All contacts in the selected lists" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All contacts in the selected lists</SelectItem>
+                {segments.map((segment) => (
+                  <SelectItem key={segment.id} value={String(segment.id)}>
+                    {segment.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button variant="ghost" size="sm" className="h-8 shrink-0 self-start px-2 text-muted-foreground" asChild>
+              <Link href="/lists">Manage segments</Link>
+            </Button>
+          </div>
+        </ComposeRow>
+        <ComposeRow label="Subject" htmlFor="nl-subject" icon={Type}>
           <Input
             id="nl-subject"
             value={subject}
@@ -1287,6 +1496,35 @@ function CampaignComposeForm({
             placeholder="Subject"
             className="h-8 border-0 px-0 shadow-none focus-visible:ring-0"
           />
+        </ComposeRow>
+        <ComposeRow
+          label="Preheader"
+          htmlFor="nl-preheader"
+          icon={TextQuote}
+          hint="Inbox preview text shown next to the subject. It stays hidden in the email body."
+          hintLabel="About the preheader"
+        >
+          <Input
+            id="nl-preheader"
+            value={preheader}
+            onChange={(e) => setPreheader(e.target.value)}
+            placeholder="Inbox preview text"
+            className="h-8 border-0 px-0 shadow-none focus-visible:ring-0"
+          />
+        </ComposeRow>
+        <ComposeRow
+          label="UTM"
+          htmlFor="nl-utm"
+          icon={Link2}
+          hint="Appends utm_source=bismuth, utm_medium=email, and utm_campaign from the campaign name to http and https links only. This does not track clicks."
+          hintLabel="About UTM parameters"
+        >
+          <div className="flex items-center gap-2 py-1">
+            <Switch id="nl-utm" checked={utmEnabled} onCheckedChange={setUtmEnabled} />
+            <Label htmlFor="nl-utm" className="font-normal text-muted-foreground">
+              Add campaign parameters to web links
+            </Label>
+          </div>
         </ComposeRow>
 
         <BlockEditor
@@ -1307,6 +1545,54 @@ function CampaignComposeForm({
       </div>
 
       {previewDialog}
+
+      <Dialog open={templateDialogOpen} onOpenChange={setTemplateDialogOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Start from a template</DialogTitle>
+          </DialogHeader>
+          {templates.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+              <div className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                <LayoutTemplate className="size-5" />
+              </div>
+              <p className="max-w-sm text-sm text-muted-foreground">
+                No templates yet. Save a campaign as a template to reuse its subject, preheader, and blocks.
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-2">
+              {templates.map((template) => (
+                <div key={template.id} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{template.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">{template.subject}</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button size="sm" onClick={() => applyTemplate(template)}>
+                      Use
+                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={`Delete template ${template.name}`}
+                          onClick={() => template.id != null && void handleDeleteTemplate(template.id)}
+                        >
+                          <Trash2 className="size-4 text-destructive" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Delete template</TooltipContent>
+                    </Tooltip>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog
         open={leaveConfirmOpen}
