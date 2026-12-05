@@ -1,4 +1,11 @@
 versions:
+  - version: 0.6.1
+    date: 2026-12-05
+    changes:
+      - type: removed
+        items:
+          - "Four built-in templates were removed (Evening note, Field notebook, North room, and Week's margin). A campaign still starts from a blank editor or from a template the operator saved"
+
   - version: 0.6.0
     date: 2026-12-05
     changes:

@@ -76,7 +76,7 @@ import {
 import { serializeColumnsContent } from "@/lib/columns"
 import { buildCampaignPreviewHtml, buildCampaignPreviewPreheader, buildCampaignPreviewSubject } from "@/lib/preview"
 import { resolveCampaignRecipients, saveCampaignDraft } from "@/lib/repositories/campaign-repository"
-import { blocksForTemplate, ensureDefaultTemplates } from "@/lib/templates"
+import { blocksForTemplate } from "@/lib/templates"
 import {
   campaignDraftSnapshot,
   campaignLeaveAction,
@@ -889,7 +889,6 @@ function CampaignAttachments({
 export function CampaignCompose({ campaignId }: { campaignId: number | null }) {
   const router = useRouter()
   const loadComposeData = useCallback(async () => {
-    if (campaignId == null) await ensureDefaultTemplates()
     const [senders, lists, newsletter, segments, templates] = await Promise.all([
       db.senders.toArray(),
       db.emailLists.toArray(),
