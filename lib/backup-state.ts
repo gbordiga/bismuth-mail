@@ -2,9 +2,18 @@ export const LAST_BACKUP_KEY = "bismuth-last-backup-at"
 export const DATA_CHANGED_KEY = "bismuth-data-changed-at"
 export const BACKUP_WARN_ON_CLOSE_KEY = "bismuth-backup-warn-on-close"
 
+type DataChangedListener = () => void
+
+let dataChangedListener: DataChangedListener | null = null
+
+export function setDataChangedListener(listener: DataChangedListener | null) {
+  dataChangedListener = listener
+}
+
 export function markDataChanged() {
   if (typeof window === "undefined") return
   window.localStorage.setItem(DATA_CHANGED_KEY, new Date().toISOString())
+  dataChangedListener?.()
 }
 
 export function markBackupExported() {

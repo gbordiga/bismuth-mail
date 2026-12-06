@@ -13,6 +13,7 @@ import { useChangelog } from "@/hooks/use-changelog"
 import { useSending } from "@/lib/sending-context"
 import { ChangelogModal } from "@/components/changelog-modal"
 import { BackupClosePrompt } from "@/components/backup-close-prompt"
+import { GoogleDriveAutosave } from "@/components/google-drive-autosave"
 import { BismuthMark } from "@/components/bismuth-mark"
 import { OnboardingGuide, reopenOnboarding } from "@/components/onboarding-guide"
 import { SidebarBackupButton } from "@/components/sidebar-backup-button"
@@ -221,6 +222,7 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Changelog Modal */}
       <BackupClosePrompt />
+      <GoogleDriveAutosave />
       <ChangelogModal
         open={changelogOpen}
         onOpenChange={setChangelogOpen}

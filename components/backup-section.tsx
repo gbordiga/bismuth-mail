@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useRef } from "react"
+import { useEffect, useState, useRef } from "react"
 import { db } from "@/lib/db"
 import {
   collectBackup,
@@ -10,11 +10,27 @@ import {
   setBackupWarnOnClose,
 } from "@/lib/backup-export"
 import { normalizeBackup, prepareRestorePayload, type BackupData } from "@/lib/backup"
+import {
+  clearGoogleSession,
+  isGoogleDriveAutosaveEnabled,
+  isGoogleDriveExperimentalEnabled,
+  isGoogleOAuthConfigured,
+  readGoogleSession,
+  setGoogleDriveAutosaveEnabled,
+  startGoogleConnect,
+  type GoogleSession,
+} from "@/lib/google-auth"
+import {
+  downloadBackupFromDrive,
+  getDriveLatestBackupMeta,
+  uploadBackupToDrive,
+  type DriveBackupMeta,
+} from "@/lib/google-drive-backup"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Download, Upload, AlertTriangle, Info, Loader2 } from "lucide-react"
+import { Cloud, Download, Upload, AlertTriangle, Info, Loader2, Unplug } from "lucide-react"
 import {
   Dialog,
   DialogContent,
@@ -36,12 +52,94 @@ export function BackupSection() {
   const [importSummary, setImportSummary] = useState<BackupData | null>(null)
   const [warnOnClose, setWarnOnClose] = useState(() => isBackupWarnOnCloseEnabled())
   const [backupStale, setBackupStale] = useState(() => needsBackupPrompt())
+  const [googleSession, setGoogleSession] = useState<GoogleSession | null>(() => readGoogleSession())
+  const [googleAutosave, setGoogleAutosave] = useState(() => isGoogleDriveAutosaveEnabled())
+  const [googleBusy, setGoogleBusy] = useState<"connect" | "upload" | "restore" | null>(null)
+  const [driveMeta, setDriveMeta] = useState<DriveBackupMeta | null>(null)
+  const [driveMetaLoaded, setDriveMetaLoaded] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const googleExperimental = isGoogleDriveExperimentalEnabled()
+  const googleConfigured = isGoogleOAuthConfigured()
 
   function handleWarnOnCloseChange(enabled: boolean) {
     setBackupWarnOnClose(enabled)
     setWarnOnClose(enabled)
   }
+
+  function handleGoogleAutosaveChange(enabled: boolean) {
+    setGoogleDriveAutosaveEnabled(enabled)
+    setGoogleAutosave(enabled)
+  }
+
+  async function handleConnectGoogle() {
+    setGoogleBusy("connect")
+    try {
+      await startGoogleConnect()
+    } catch (err) {
+      setGoogleBusy(null)
+      toast.error(err instanceof Error ? err.message : "Could not start Google connect")
+    }
+  }
+
+  function handleDisconnectGoogle() {
+    clearGoogleSession()
+    setGoogleSession(null)
+    setDriveMeta(null)
+    setDriveMetaLoaded(false)
+    setGoogleDriveAutosaveEnabled(false)
+    setGoogleAutosave(false)
+    toast.success("Google Drive disconnected")
+  }
+
+  async function handleUploadToDrive() {
+    setGoogleBusy("upload")
+    try {
+      const meta = await uploadBackupToDrive()
+      setDriveMeta(meta)
+      setDriveMetaLoaded(true)
+      setBackupStale(false)
+      toast.success("Backup saved to Google Drive")
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Drive upload failed")
+    } finally {
+      setGoogleBusy(null)
+    }
+  }
+
+  async function handleRestoreFromDrive() {
+    setGoogleBusy("restore")
+    try {
+      const data = await downloadBackupFromDrive()
+      setImportSummary({
+        ...data,
+        payload: prepareRestorePayload(data.payload),
+      })
+      setConfirmOpen(true)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not load Drive backup")
+    } finally {
+      setGoogleBusy(null)
+    }
+  }
+
+  useEffect(() => {
+    if (!googleSession || driveMetaLoaded) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const meta = await getDriveLatestBackupMeta()
+        if (!cancelled) {
+          setDriveMeta(meta)
+          setDriveMetaLoaded(true)
+        }
+      } catch {
+        if (!cancelled) setDriveMetaLoaded(true)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [googleSession, driveMetaLoaded])
 
   async function handleExport() {
     setExporting(true)
@@ -229,6 +327,115 @@ export function BackupSection() {
         </Card>
       </div>
 
+      {googleExperimental ? (
+        <Card className="compact-card shadow-none">
+          <CardContent className="settings-section gap-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="grid gap-1">
+                <div className="flex items-center gap-2">
+                  <Cloud className="size-4 text-muted-foreground" aria-hidden />
+                  <Label className="settings-section-title">Google Drive</Label>
+                  <Badge variant="outline">Experimental</Badge>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  Dev-only: connect Google to keep a rolling backup in a{" "}
+                  <span className="text-foreground">Bismuth Mail</span> folder on Drive. Not available in production
+                  builds.
+                </p>
+                {!googleConfigured && (
+                  <p className="text-sm text-warning-foreground">
+                    Set <code className="text-xs">NEXT_PUBLIC_GOOGLE_CLIENT_ID</code> and{" "}
+                    <code className="text-xs">GOOGLE_CLIENT_SECRET</code> to enable connect.
+                  </p>
+                )}
+                {googleSession && (
+                  <p className="text-sm text-muted-foreground">
+                    Connected as{" "}
+                    <span className="text-foreground">
+                      {googleSession.email || googleSession.name || "Google account"}
+                    </span>
+                    {driveMeta?.modifiedTime
+                      ? ` · last Drive backup ${new Date(driveMeta.modifiedTime).toLocaleString()}`
+                      : driveMetaLoaded
+                        ? " · no Drive backup yet"
+                        : ""}
+                  </p>
+                )}
+              </div>
+              {googleSession ? (
+                <Button variant="outline" size="sm" onClick={handleDisconnectGoogle}>
+                  <Unplug className="size-3.5" />
+                  Disconnect
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  onClick={() => void handleConnectGoogle()}
+                  disabled={!googleConfigured || googleBusy === "connect"}
+                >
+                  {googleBusy === "connect" ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Cloud className="size-3.5" />
+                  )}
+                  Connect Google
+                </Button>
+              )}
+            </div>
+
+            {googleSession && (
+              <div className="flex flex-col gap-4 border-t pt-4">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleUploadToDrive()}
+                    disabled={googleBusy === "upload"}
+                  >
+                    {googleBusy === "upload" ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Cloud className="size-3.5" />
+                    )}
+                    Backup now
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleRestoreFromDrive()}
+                    disabled={googleBusy === "restore" || (driveMetaLoaded && !driveMeta)}
+                  >
+                    {googleBusy === "restore" ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="size-3.5" />
+                    )}
+                    Restore from Drive
+                  </Button>
+                </div>
+                <div className="flex items-start justify-between gap-4">
+                  <div className="grid gap-1">
+                    <Label htmlFor="google-drive-autosave" className="text-sm font-medium">
+                      Auto-save to Drive
+                    </Label>
+                    <p className="text-sm text-muted-foreground">
+                      After local changes, wait ~45s then update{" "}
+                      <code className="text-xs">bismuth-mail-latest.json</code> on Drive.
+                    </p>
+                  </div>
+                  <Switch
+                    id="google-drive-autosave"
+                    checked={googleAutosave}
+                    onCheckedChange={handleGoogleAutosaveChange}
+                    aria-label="Auto-save backups to Google Drive"
+                  />
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
+
       <Card className="compact-card shadow-none">
         <CardContent className="settings-section">
           <div className="flex items-start justify-between gap-4">
@@ -262,7 +469,8 @@ export function BackupSection() {
         <AlertDescription>
           <p>
             All your data is stored locally in your browser using IndexedDB. Data does not leave your device unless you
-            explicitly send emails.
+            explicitly send emails
+            {googleExperimental ? " or use the experimental Google Drive backup in development" : ""}.
           </p>
           <p>Use the export feature to create backups before clearing browser data or switching devices.</p>
           <div className="mt-2 flex flex-wrap gap-2">

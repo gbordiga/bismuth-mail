@@ -1532,18 +1532,32 @@ function CampaignComposeForm({
             <label htmlFor="nl-from" className="mail-field-label pt-0">
               From
             </label>
-            <Select value={senderId ? String(senderId) : ""} onValueChange={(v) => setSenderId(parseInt(v))}>
-              <SelectTrigger id="nl-from" className="h-8 w-full border-0 px-0 shadow-none focus-visible:ring-0">
-                <SelectValue placeholder="Choose a sender" />
-              </SelectTrigger>
-              <SelectContent>
-                {senders.map((s) => (
-                  <SelectItem key={s.id} value={String(s.id)}>
-                    {s.name} ({s.email})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {senders.length === 0 ? (
+              <Link
+                href="/senders"
+                id="nl-from"
+                className="inline-flex h-8 items-center text-sm text-muted-foreground underline-offset-4 hover:underline"
+              >
+                Create a sender…
+              </Link>
+            ) : (
+              <Select
+                value={senderId ? String(senderId) : ""}
+                onValueChange={(v) => setSenderId(parseInt(v))}
+                disabled={readOnly}
+              >
+                <SelectTrigger id="nl-from" className="h-8 w-full border-0 px-0 shadow-none focus-visible:ring-0">
+                  <SelectValue placeholder="Choose a sender" />
+                </SelectTrigger>
+                <SelectContent>
+                  {senders.map((s) => (
+                    <SelectItem key={s.id} value={String(s.id)}>
+                      {s.name} ({s.email})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
           </div>
           <div className="mail-field">
             <label htmlFor="nl-subject" className="mail-field-label">

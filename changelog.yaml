@@ -1,4 +1,16 @@
 versions:
+  - version: 0.7.1
+    date: 2026-12-06
+    changes:
+      - type: added
+        items:
+          - Experimental Google Drive backup and autosave in development (OAuth + rolling latest snapshot)
+          - Architecture and campaigns docs under docs/
+          - Empty From field links to Create a sender when no senders exist
+      - type: changed
+        items:
+          - README rewritten for 0.7 (Resend, PWA, compose-first Mail, schema v9)
+
   - version: 0.7.0
     date: 2026-12-06
     changes:
