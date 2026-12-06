@@ -7,3 +7,14 @@ node_modules/
 .DS_Store
 *.tsbuildinfo
 docs
+
+# Agent / skill tooling (local)
+.agents/
+.claude/
+.codex/
+.cursor/
+.github/agents/
+.github/hooks/
+.github/skills/
+AGENTS.md
+CLAUDE.md
