@@ -12,8 +12,8 @@ import {
 function failedLog(overrides: Partial<SendLog> = {}): SendLog {
   return {
     newsletterId: 1,
-    contactEmail: "gbordiga@gmail.com",
-    contactName: "Giacomo Bordiga",
+    contactEmail: "ada@example.com",
+    contactName: "Ada Lovelace",
     status: "failed",
     attempt: 1,
     error: "Invalid request payload",
@@ -76,7 +76,7 @@ describe("serializeSendLogError", () => {
         }),
       ),
     )
-    expect(report.email).toBe("gbordiga@gmail.com")
+    expect(report.email).toBe("ada@example.com")
     expect(report.detail).toEqual({ code: "VALIDATION_ERROR", details: [{ path: ["blocks"] }] })
   })
 
