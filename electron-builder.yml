@@ -36,6 +36,7 @@ mac:
 linux:
   icon: build/icon.png
   category: Office
+  maintainer: "Giacomo Bordiga <gbordiga@gmail.com>"
   target:
     - AppImage
     - deb
