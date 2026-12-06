@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
-import { Link } from "@/components/router-compat"
+import { Link, useRouter } from "@/components/router-compat"
 import { db, type Sender, type SmtpConfig } from "@/lib/db"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -54,6 +54,7 @@ const emptySender: Omit<Sender, "id" | "createdAt"> = {
 }
 
 export function SenderSection() {
+  const router = useRouter()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null)
@@ -125,7 +126,9 @@ export function SenderSection() {
       toast.success("Sender updated")
     } else {
       await db.senders.add({ ...payload, createdAt: new Date() })
-      toast.success("Sender created")
+      toast.success("Sender created", {
+        action: { label: "Add a list", onClick: () => router.push("/lists") },
+      })
     }
     setDialogOpen(false)
     void reload()
@@ -186,7 +189,7 @@ export function SenderSection() {
             <Button asChild variant="outline">
               <Link href="/smtp">
                 <Server className="size-4" />
-                Open Servers
+                Set up SMTP
               </Link>
             </Button>
           }

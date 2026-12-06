@@ -16,9 +16,19 @@ const invokeChannels = new Set([
   "update:check",
   "update:download",
   "update:install",
+  "window:minimize",
+  "window:toggle-maximize",
+  "window:close",
+  "window:state",
 ])
 
-const eventChannels = new Set(["update:available", "update:progress", "update:downloaded", "update:error"])
+const eventChannels = new Set([
+  "update:available",
+  "update:progress",
+  "update:downloaded",
+  "update:error",
+  "window:maximized",
+])
 
 contextBridge.exposeInMainWorld("bismuth", {
   invoke(channel: string, payload?: unknown) {

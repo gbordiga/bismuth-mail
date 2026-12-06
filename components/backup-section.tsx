@@ -7,6 +7,7 @@ import {
   downloadBackupFile,
   isBackupWarnOnCloseEnabled,
   needsBackupPrompt,
+  saveBackupToFolder,
   setBackupWarnOnClose,
 } from "@/lib/backup-export"
 import { normalizeBackup, prepareRestorePayload, type BackupData } from "@/lib/backup"
@@ -48,7 +49,14 @@ export function BackupSection() {
   }
 
   useEffect(() => {
-    void desktopBridge()
+    let bridge
+    try {
+      bridge = desktopBridge()
+    } catch {
+      setFolderSettings({ folder: null, autosave: false, latestName: LATEST_BACKUP_NAME })
+      return
+    }
+    void bridge
       .invoke("backup:settings")
       .then((settings) => setFolderSettings(settings as FolderBackupSettings))
       .catch(() => setFolderSettings({ folder: null, autosave: false, latestName: LATEST_BACKUP_NAME }))
@@ -59,7 +67,7 @@ export function BackupSection() {
     try {
       const settings = (await desktopBridge().invoke("backup:pick")) as FolderBackupSettings
       setFolderSettings(settings)
-      if (settings.folder) toast.success("Backup folder saved")
+      if (settings.folder) toast.success("Folder saved")
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not choose a folder")
     } finally {
@@ -77,19 +85,18 @@ export function BackupSection() {
       const settings = (await desktopBridge().invoke("backup:autosave", { enabled })) as FolderBackupSettings
       setFolderSettings(settings)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Choose a backup folder first")
+      toast.error(err instanceof Error ? err.message : "Choose a folder first")
     }
   }
 
   async function handleWriteFolder() {
     setFolderBusy("write")
     try {
-      const json = JSON.stringify(await collectBackup())
-      await desktopBridge().invoke("backup:write", { json })
+      await saveBackupToFolder()
       setBackupStale(false)
       toast.success(`Saved ${LATEST_BACKUP_NAME}`)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not write the folder backup")
+      toast.error(err instanceof Error ? err.message : "Could not write the folder")
     } finally {
       setFolderBusy(null)
     }
@@ -100,18 +107,18 @@ export function BackupSection() {
     try {
       const result = (await desktopBridge().invoke("backup:read")) as { json: string | null }
       if (!result.json) {
-        toast.error("No folder backup yet")
+        toast.error("Nothing saved in that folder yet")
         return
       }
       const data = normalizeBackup(JSON.parse(result.json))
       if (!data) {
-        toast.error("Backup file is not valid")
+        toast.error("That file is not valid")
         return
       }
       setImportSummary({ ...data, payload: prepareRestorePayload(data.payload) })
       setConfirmOpen(true)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not read the folder backup")
+      toast.error(err instanceof Error ? err.message : "Could not read the folder")
     } finally {
       setFolderBusy(null)
     }
@@ -122,7 +129,7 @@ export function BackupSection() {
     try {
       downloadBackupFile(await collectBackup())
       setBackupStale(false)
-      toast.success("Backup exported successfully")
+      toast.success("File exported")
     } catch (err) {
       toast.error("Export failed: " + String(err))
     } finally {
@@ -134,7 +141,7 @@ export function BackupSection() {
     const file = e.target.files?.[0]
     if (!file) return
     if (!file.name.endsWith(".json")) {
-      toast.error("Please select a valid JSON backup file")
+      toast.error("Please select a valid JSON file")
       return
     }
 
@@ -144,7 +151,7 @@ export function BackupSection() {
         const raw = JSON.parse(ev.target?.result as string) as unknown
         const data = normalizeBackup(raw)
         if (!data) {
-          toast.error("Invalid backup file format")
+          toast.error("Invalid file format")
           return
         }
         setImportSummary({
@@ -153,7 +160,7 @@ export function BackupSection() {
         })
         setConfirmOpen(true)
       } catch {
-        toast.error("Failed to parse backup file")
+        toast.error("Failed to parse the file")
       }
     }
     reader.readAsText(file)
@@ -211,7 +218,7 @@ export function BackupSection() {
         }
       })
 
-      toast.success("Backup imported successfully. Reloading…")
+      toast.success("Data imported. Reloading…")
       window.location.reload()
     } catch (err) {
       try {
@@ -253,9 +260,9 @@ export function BackupSection() {
               <Download className="size-7" />
             </div>
             <div className="text-center">
-              <CardTitle className="mb-1 text-base">Export Backup</CardTitle>
+              <CardTitle className="mb-1 text-base">Export file</CardTitle>
               <CardDescription>
-                Download a JSON file with all your data. This file can be used to restore your setup on any browser.
+                Download a JSON file with all your data. Use it to move this setup to another computer.
               </CardDescription>
             </div>
             <Button onClick={handleExport} disabled={exporting} className="w-full">
@@ -267,7 +274,7 @@ export function BackupSection() {
               ) : (
                 <>
                   <Download className="size-4" />
-                  Export All Data
+                  Export file
                 </>
               )}
             </Button>
@@ -280,9 +287,9 @@ export function BackupSection() {
               <Upload className="size-7" />
             </div>
             <div className="text-center">
-              <CardTitle className="mb-1 text-base">Import Backup</CardTitle>
+              <CardTitle className="mb-1 text-base">Import file</CardTitle>
               <CardDescription>
-                Restore all data from a previously exported JSON file. This will replace all current data.
+                Restore all data from a JSON file. This replaces everything currently stored on this computer.
               </CardDescription>
             </div>
             <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={handleFileSelect} />
@@ -295,7 +302,7 @@ export function BackupSection() {
               ) : (
                 <>
                   <Upload className="size-4" />
-                  Select Backup File
+                  Choose file
                 </>
               )}
             </Button>
@@ -309,7 +316,7 @@ export function BackupSection() {
             <div className="grid gap-1">
               <div className="flex items-center gap-2">
                 <FolderOpen className="size-4 text-muted-foreground" aria-hidden />
-                <Label className="settings-section-title">Folder backup</Label>
+                <Label className="settings-section-title">Folder</Label>
               </div>
               <p className="text-sm text-muted-foreground">
                 Write <code className="text-xs">{LATEST_BACKUP_NAME}</code> into a folder you choose. Point it at a
@@ -336,7 +343,7 @@ export function BackupSection() {
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => void handleWriteFolder()} disabled={folderBusy === "write"}>
                   {folderBusy === "write" ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
-                  Backup now
+                  Save to folder
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => void handleReadFolder()} disabled={folderBusy === "read"}>
                   {folderBusy === "read" ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
@@ -354,7 +361,7 @@ export function BackupSection() {
                   id="folder-autosave"
                   checked={folderSettings.autosave}
                   onCheckedChange={(enabled) => void handleFolderAutosave(enabled)}
-                  aria-label="Auto-save backups to the chosen folder"
+                  aria-label="Auto-save to the chosen folder"
                 />
               </div>
             </div>
@@ -370,12 +377,12 @@ export function BackupSection() {
                 Warn when closing the tab
               </Label>
               <p className="text-sm text-muted-foreground">
-                If enabled, the browser may ask you to stay when you have local changes and no export since those changes.
+                If enabled, the window may ask you to stay when you have local changes and have not saved them to the folder.
                 Off by default.
               </p>
               {backupStale && (
                 <p className="text-sm text-warning-foreground">
-                  You have changes that are not covered by your last export — consider downloading a backup.
+                  You have changes that are not in the last save. Save them to the folder.
                 </p>
               )}
             </div>
@@ -383,7 +390,7 @@ export function BackupSection() {
               id="backup-warn-close"
               checked={warnOnClose}
               onCheckedChange={handleWarnOnCloseChange}
-              aria-label="Warn when closing the tab without a recent backup"
+              aria-label="Warn when closing without a recent save"
             />
           </div>
         </CardContent>
@@ -395,9 +402,9 @@ export function BackupSection() {
         <AlertDescription>
           <p>
             All your data is stored locally in IndexedDB. Data does not leave this computer unless you explicitly send
-            emails or write a backup into a folder you choose.
+            emails or save into a folder you choose.
           </p>
-          <p>Use the export feature to create backups before clearing browser data or switching devices.</p>
+          <p>Save to that folder before clearing local data or moving to another computer.</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <Badge variant="outline">Servers</Badge>
             <Badge variant="outline">Senders</Badge>
@@ -420,14 +427,14 @@ export function BackupSection() {
               Confirm Import
             </DialogTitle>
             <DialogDescription>
-              This will <strong>replace all existing data</strong> with the backup contents. This action cannot be
+              This will <strong>replace all existing data</strong> with the file contents. This action cannot be
               undone.
             </DialogDescription>
           </DialogHeader>
 
           {importSummary && (
             <div className="rounded-lg border bg-muted/30 p-4">
-              <p className="mb-2 text-sm font-medium text-foreground">Backup contents:</p>
+              <p className="mb-2 text-sm font-medium text-foreground">File contents:</p>
               <div className="grid grid-cols-2 gap-2 text-sm">
                 <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
                   <span className="text-muted-foreground">Servers</span>
@@ -469,7 +476,7 @@ export function BackupSection() {
               <div className="mt-2 space-y-1 text-xs text-muted-foreground">
                 <p>Exported: {new Date(importSummary.exportedAt).toLocaleString()}</p>
                 <p>
-                  Backup format v{importSummary.version} · App {importSummary.appVersion} · DB schema{" "}
+                  Format v{importSummary.version} · App {importSummary.appVersion} · DB schema{" "}
                   {importSummary.dbSchemaVersion}
                 </p>
               </div>

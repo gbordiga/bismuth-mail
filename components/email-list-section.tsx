@@ -196,13 +196,23 @@ export function EmailListSection() {
       }
       toast.success("List updated")
     } else {
-      await db.emailLists.add({
+      const createdAt = new Date()
+      const id = Number(
+        await db.emailLists.add({
+          name: listForm.name,
+          description: listForm.description,
+          customFields,
+          createdAt,
+        }),
+      )
+      toast.success("List created")
+      setSelectedList({
+        id,
         name: listForm.name,
         description: listForm.description,
         customFields,
-        createdAt: new Date(),
+        createdAt,
       })
-      toast.success("List created")
     }
     setListDialogOpen(false)
     loadLists()
@@ -707,6 +717,12 @@ export function EmailListSection() {
           <PageEmpty
             title="No email lists yet"
             description="Create a list, then add or import contacts."
+            action={
+              <Button onClick={openCreateList}>
+                <Plus className="size-4" />
+                Create list
+              </Button>
+            }
           />
         ) : (
           <>
@@ -1082,7 +1098,19 @@ export function EmailListSection() {
       {contacts.length === 0 ? (
         <PageEmpty
           title="No contacts yet"
-          description="Add one person, or import a CSV from the list menu."
+          description="Add one person, or import a CSV."
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button onClick={openCreateContact}>
+                <UserPlus className="size-4" />
+                Add contact
+              </Button>
+              <Button variant="outline" onClick={() => document.getElementById("csv-upload")?.click()}>
+                <Upload className="size-4" />
+                Import CSV
+              </Button>
+            </div>
+          }
         />
       ) : filteredContacts.length === 0 ? (
         <p className="inline-hint">No contacts match these filters.</p>

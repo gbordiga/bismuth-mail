@@ -122,8 +122,10 @@ export function OnboardingGuide({ onNavigate }: { onNavigate?: () => void }) {
                 aria-current={current ? "step" : undefined}
                 onClick={onNavigate}
                 className={cn(
-                  "flex items-center gap-2 px-2 py-1.5 text-[13px]",
-                  current ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+                  "flex items-center gap-2 border-l-2 px-2 py-1.5 text-[13px]",
+                  current
+                    ? "border-film-rose font-medium text-foreground"
+                    : "border-transparent text-muted-foreground hover:text-foreground",
                 )}
               >
                 {step.done ? <Check className="size-3.5 shrink-0" /> : <Icon className="size-3.5 shrink-0" />}

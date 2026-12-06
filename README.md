@@ -2,7 +2,7 @@
 
 Desktop email campaign app. Configure delivery (SMTP or Resend), manage lists, compose with a block editor, and send from this computer — data stays in IndexedDB.
 
-**Version:** 0.8.1
+**Version:** 0.8.2
 
 ![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron)
 ![React](https://img.shields.io/badge/React-19-61dafb?logo=react)
@@ -20,10 +20,9 @@ Desktop email campaign app. Configure delivery (SMTP or Resend), manage lists, c
 - **Templates** — Save a campaign as a reusable template and start new mail from it
 - **Deliverability basics** — `List-Unsubscribe` mailto header, multipart text/plain, sanitized HTML, CID inline images for uploads
 - **Send diagnostics** — Per-recipient logs with search/filter/export; failed rows can open, copy, and download the full error payload
-- **Backup** — JSON export/import, plus a folder you choose (Drive/iCloud/Dropbox clients can sync that folder) with optional autosave
+- **Data** — Sidebar **Save backup** writes `bismuth-mail-latest.json` into a folder you choose (a Drive, iCloud, or Dropbox folder if you want that client to sync it). Settings → Data also exports or imports a JSON file, restores from the folder, and can auto-save about 45 seconds after local changes
 - **Updates** — Installed builds can download updates from GitHub Releases
-- **Setup guide & changelog** — First-run checklist (reopen from sidebar) and in-app version history from `changelog.yaml`
-- **Dark mode** — System-aware theme toggle
+- **Setup guide & changelog** — First-run checklist (reopen from the sidebar) and in-app version history from `changelog.yaml`
 
 ## Tech Stack
 
@@ -67,7 +66,7 @@ Installers are published as draft GitHub Releases when a `v*` tag is pushed. Res
 3. **Lists** — Build lists and import contacts (CSV supported)
 4. **Mail** — Compose a campaign, review the send checklist, send, then open Delivery logs when you need them
 
-All contacts, campaigns, and logs live in IndexedDB on this computer. Use Backup to export JSON or write the latest snapshot into a folder.
+All contacts, campaigns, and logs live in IndexedDB on this computer. **Save backup** in the sidebar keeps the latest snapshot in the folder you chose. Settings → Data is where you export a file, import one, or restore from that folder.
 
 ## Project Structure
 
@@ -76,13 +75,11 @@ bismuth-mail/
 ├── electron/main/           # Window, IPC, OAuth loopback, updater
 ├── electron/preload/        # contextBridge
 ├── src/                     # React entry and routes
-├── components/              # Shell, lists, compose, logs, backup, UI
+├── components/              # Shell, lists, compose, logs, data, UI
 ├── lib/mail/                # SMTP and Resend handlers
 ├── lib/                     # Dexie, send engine, email builder
 └── changelog.yaml
 ```
-
-More detail: [docs/architecture.md](docs/architecture.md) · [docs/campaigns.md](docs/campaigns.md)
 
 ## Quality and CI
 
@@ -95,6 +92,7 @@ Vitest covers SMTP batch contracts, email building, merge fields, attachments, b
 ## Security Notes
 
 - Delivery credentials stay on this computer and are used by the local Electron process.
+- The Resend sign-in session is encrypted with the operating system keychain. If that encryption is unavailable, the session lasts only until the app quits.
 - There is no public send endpoint to abuse.
 
 ## Changelog

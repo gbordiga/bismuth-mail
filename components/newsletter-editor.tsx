@@ -246,7 +246,11 @@ function ComposeToField({
   const options = lists.filter((list) => list.id != null)
 
   if (options.length === 0 && selectedListIds.length === 0) {
-    return <p className="py-1 text-sm text-muted-foreground">Create a list before choosing contacts</p>
+    return (
+      <Link href="/lists" className="inline-flex h-8 items-center text-sm text-muted-foreground underline-offset-4 hover:underline">
+        Create a list…
+      </Link>
+    )
   }
 
   return (

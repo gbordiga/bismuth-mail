@@ -2,9 +2,8 @@
 
 import { useEffect, useState } from "react"
 import { Link, usePathname } from "@/components/router-compat"
-import { useTheme } from "next-themes"
 import { cn } from "@/lib/utils"
-import { Users, Mail, Menu, X, Settings, Sun, Moon, Loader2, LifeBuoy } from "lucide-react"
+import { Users, Mail, Menu, X, Settings, Loader2, LifeBuoy, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -17,6 +16,7 @@ import { BackupClosePrompt } from "@/components/backup-close-prompt"
 import { AppUpdates } from "@/components/app-updates"
 import { FolderBackupAutosave } from "@/components/folder-backup-autosave"
 import { BismuthMark } from "@/components/bismuth-mark"
+import { WindowTitleBar } from "@/components/window-titlebar"
 import { OnboardingGuide, reopenOnboarding } from "@/components/onboarding-guide"
 import { SidebarBackupButton } from "@/components/sidebar-backup-button"
 
@@ -45,7 +45,6 @@ export function AppShell({ children }: AppShellProps) {
   const activeSection = getActiveSection(pathname)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [changelogOpen, setChangelogOpen] = useState(false)
-  const { theme, setTheme } = useTheme()
   const { sending, phase, sendProgress, activeNewsletterId } = useSending()
   const { versions, latestVersion, error: changelogError, hasFetched, reload } = useChangelog()
 
@@ -58,16 +57,18 @@ export function AppShell({ children }: AppShellProps) {
     : 0
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden bg-background">
+    <div className="app-frame bg-background">
+      <WindowTitleBar />
+      <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* Mobile overlay */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 bg-foreground/20 lg:hidden" onClick={() => setMobileOpen(false)} />
+        <div className="fixed inset-x-0 bottom-0 top-(--window-titlebar-height) z-40 bg-foreground/20 lg:hidden" onClick={() => setMobileOpen(false)} />
       )}
 
       {/* Sidebar */}
       <aside
         className={cn(
-          "cabinet fixed inset-y-0 left-0 z-50 flex w-56 flex-col border-r transition-transform duration-200 lg:static lg:translate-x-0",
+          "cabinet fixed top-(--window-titlebar-height) bottom-0 left-0 z-50 flex w-56 flex-col border-r transition-transform duration-200 lg:static lg:inset-auto lg:translate-x-0",
           mobileOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >
@@ -156,64 +157,57 @@ export function AppShell({ children }: AppShellProps) {
           )}
         </nav>
         <OnboardingGuide onNavigate={() => setMobileOpen(false)} />
-        <div className="border-t p-3">
-          <div className="mb-2">
-            <SidebarBackupButton />
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
-              <button
-                onClick={() => setChangelogOpen(true)}
-                className="rounded-sm px-2 text-left text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                v{latestVersion}
-              </button>
-              <button
-                onClick={() => {
-                  void desktopBridge()
-                    .invoke("update:check")
-                    .then((result) => {
-                      const info = result as { supported?: boolean } | null
-                      if (!info?.supported) toast.message("Update checks run from an installed build")
-                    })
-                    .catch((error: unknown) => {
-                      toast.error(error instanceof Error ? error.message : "Update check failed")
-                    })
-                }}
-                className="rounded-sm px-1 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-              >
-                Updates
-              </button>
-            </div>
+        <div className="mt-auto border-t border-sidebar-border">
+          <SidebarBackupButton />
+          <div className="flex items-center gap-0.5 border-t border-sidebar-border px-2 py-1.5">
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-8"
-                    onClick={() => reopenOnboarding()}
-                    aria-label="Show setup guide"
+                  <button
+                    type="button"
+                    onClick={() => setChangelogOpen(true)}
+                    className="mr-auto rounded-sm px-2 py-1 text-xs tabular-nums text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/60"
                   >
-                    <LifeBuoy className="size-4" />
-                  </Button>
+                    v{latestVersion}
+                  </button>
                 </TooltipTrigger>
-                <TooltipContent>Setup guide</TooltipContent>
+                <TooltipContent>Release notes</TooltipContent>
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="relative size-8"
-                    onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-                    aria-label="Toggle theme"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void desktopBridge()
+                        .invoke("update:check")
+                        .then((result) => {
+                          const info = result as { supported?: boolean } | null
+                          if (!info?.supported) toast.message("Update checks run from an installed build")
+                        })
+                        .catch((error: unknown) => {
+                          toast.error(error instanceof Error ? error.message : "Update check failed")
+                        })
+                    }}
+                    aria-label="Check for updates"
+                    className="inline-flex size-8 items-center justify-center rounded-sm text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/60"
                   >
-                    <Sun className="size-4 dark:invisible" />
-                    <Moon className="pointer-events-none absolute top-1/2 left-1/2 size-4 -translate-x-1/2 -translate-y-1/2 invisible dark:visible" />
-                  </Button>
+                    <RefreshCw className="size-3.5" aria-hidden />
+                  </button>
                 </TooltipTrigger>
-                <TooltipContent>Toggle theme</TooltipContent>
+                <TooltipContent>Check for updates</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={() => reopenOnboarding()}
+                    aria-label="Show setup guide"
+                    className="inline-flex size-8 items-center justify-center rounded-sm text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/60"
+                  >
+                    <LifeBuoy className="size-3.5" aria-hidden />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>Setup guide</TooltipContent>
               </Tooltip>
             </TooltipProvider>
           </div>
@@ -239,8 +233,8 @@ export function AppShell({ children }: AppShellProps) {
           <div className="mx-auto w-full max-w-4xl">{children}</div>
         </main>
       </div>
+      </div>
 
-      {/* Changelog Modal */}
       <BackupClosePrompt />
       <FolderBackupAutosave />
       <AppUpdates />

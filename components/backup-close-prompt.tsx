@@ -5,7 +5,7 @@ import { shouldWarnBackupOnClose } from "@/lib/backup-state"
 
 /**
  * Optional browser leave warning when backup is stale. Disabled unless the user
- * turns it on in Settings → Backup.
+ * turns it on in Settings → Data.
  */
 export function BackupClosePrompt() {
   useEffect(() => {

@@ -37,7 +37,7 @@ export async function getBackupSettings() {
 
 export async function pickBackupFolder() {
   const result = await dialog.showOpenDialog({
-    title: "Choose backup folder",
+    title: "Choose folder",
     properties: ["openDirectory", "createDirectory"],
   })
   if (result.canceled || !result.filePaths[0]) return getBackupSettings()
@@ -56,7 +56,7 @@ export async function clearBackupFolder() {
 
 export async function setBackupAutosave(enabled: boolean) {
   const current = await readStored()
-  if (!current.folder) throw new Error("Choose a backup folder first")
+  if (!current.folder) throw new Error("Choose a folder first")
   const next = { ...current, autosave: enabled }
   await writeStored(next)
   return publicSettings(next)
@@ -64,7 +64,7 @@ export async function setBackupAutosave(enabled: boolean) {
 
 export async function writeLatestBackup(json: string) {
   const { folder } = await readStored()
-  if (!folder) throw new Error("Choose a backup folder first")
+  if (!folder) throw new Error("Choose a folder first")
   const target = join(folder, LATEST_BACKUP_NAME)
   const temp = `${target}.tmp`
   await writeFile(temp, json, "utf-8")

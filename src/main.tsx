@@ -2,7 +2,6 @@ import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { HashRouter } from "react-router"
 import { Toaster } from "sonner"
-import { ThemeProvider } from "@/components/theme-provider"
 import "@fontsource-variable/fraunces"
 import "@fontsource/ibm-plex-sans/400.css"
 import "@fontsource/ibm-plex-sans/500.css"
@@ -23,11 +22,9 @@ import { App } from "./App"
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-      <HashRouter>
-        <App />
-      </HashRouter>
-      <Toaster position="bottom-right" />
-    </ThemeProvider>
+    <HashRouter>
+      <App />
+    </HashRouter>
+    <Toaster position="bottom-right" theme="light" />
   </StrictMode>,
 )

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell } from "electron"
+import { app, BrowserWindow, ipcMain, Menu, shell } from "electron"
 import { join } from "node:path"
 import { abortSend, dispatchHttp, type HttpCall } from "./ipc/dispatch"
 import {
@@ -20,6 +20,10 @@ function isDevUrl(url: string) {
   return Boolean(dev && url.startsWith(dev))
 }
 
+function sendMaximized(win: BrowserWindow) {
+  win.webContents.send("window:maximized", win.isMaximized())
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -27,12 +31,23 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     title: "Bismuth Mail",
+    frame: false,
+    autoHideMenuBar: true,
+    backgroundColor: "#241820",
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
+  })
+
+  mainWindow.removeMenu()
+  mainWindow.on("maximize", () => {
+    if (mainWindow) sendMaximized(mainWindow)
+  })
+  mainWindow.on("unmaximize", () => {
+    if (mainWindow) sendMaximized(mainWindow)
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -67,6 +82,23 @@ function createWindow() {
 }
 
 function registerIpc() {
+  ipcMain.handle("window:minimize", (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.minimize()
+  })
+  ipcMain.handle("window:toggle-maximize", (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win) return false
+    if (win.isMaximized()) win.unmaximize()
+    else win.maximize()
+    return win.isMaximized()
+  })
+  ipcMain.handle("window:close", (event) => {
+    BrowserWindow.fromWebContents(event.sender)?.close()
+  })
+  ipcMain.handle("window:state", (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    return { maximized: win?.isMaximized() ?? false }
+  })
   ipcMain.handle("http:call", (_event, input: HttpCall) => dispatchHttp(input))
   ipcMain.handle("send:abort", () => abortSend())
   ipcMain.handle("resend:connect", () => connectResend())
@@ -83,6 +115,8 @@ function registerIpc() {
   })
   ipcMain.handle("backup:read", () => readLatestBackup())
 }
+
+Menu.setApplicationMenu(null)
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {

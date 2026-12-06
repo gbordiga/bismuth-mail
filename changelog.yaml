@@ -1,4 +1,19 @@
 versions:
+  - version: 0.8.2
+    date: 2026-12-06
+    changes:
+      - type: changed
+        items:
+          - The window title bar is drawn by the app, and the sidebar starts directly under it
+          - Save backup writes bismuth-mail-latest.json into a folder you choose; that settings section is now Data
+          - The app stays in light mode
+      - type: fixed
+        items:
+          - Empty Mail, Lists, and Contacts screens include the action they describe
+          - Creating a list opens it so the next step is adding contacts
+          - Compose links to creating a list when none exist
+          - Production styles include the app layout, so the mark stays its normal size
+
   - version: 0.8.1
     date: 2026-12-06
     changes:

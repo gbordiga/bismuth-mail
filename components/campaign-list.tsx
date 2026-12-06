@@ -134,6 +134,12 @@ export function CampaignList() {
         <PageEmpty
           title="No mail yet"
           description="Write a message, choose who receives it, and send it from here."
+          action={
+            <Button onClick={() => router.push(campaignNewPath())}>
+              <PenLine className="size-4" />
+              Compose
+            </Button>
+          }
         />
       ) : (
         <>

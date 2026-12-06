@@ -1,9 +1,13 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@source "../components";
+@source "../hooks";
+@source "../lib";
 
 @custom-variant dark (&:is(.dark *));
 
 :root {
+  --window-titlebar-height: 2rem;
   --font-fraunces: "Fraunces", serif;
   --font-plex-sans: "IBM Plex Sans", sans-serif;
   --font-plex-mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -53,48 +57,6 @@
   --success-foreground: #f4fbf8;
   --warning: #8a6a12;
   --warning-foreground: #1c1917;
-  --film-rose: #e7a0b8;
-  --film-cyan: #7ec8c3;
-  --film-gold: #e3c56b;
-}
-
-.dark {
-  --background: #141216;
-  --foreground: #f3eee8;
-  --card: #141216;
-  --card-foreground: #f3eee8;
-  --popover: #1e1a20;
-  --popover-foreground: #f3eee8;
-  --primary: #e7a0b8;
-  --primary-foreground: #241820;
-  --secondary: #221e24;
-  --secondary-foreground: #f3eee8;
-  --muted: #221e24;
-  --muted-foreground: #b3a9a4;
-  --accent: #221e24;
-  --accent-foreground: #f3eee8;
-  --destructive: #e36b5e;
-  --destructive-foreground: #1a1010;
-  --border: #322c34;
-  --input: #322c34;
-  --ring: #e7a0b8;
-  --chart-1: #e7a0b8;
-  --chart-2: #7ec8c3;
-  --chart-3: #e3c56b;
-  --chart-4: #d4b45a;
-  --chart-5: #c4a090;
-  --sidebar: #241820;
-  --sidebar-foreground: #f6f1ea;
-  --sidebar-primary: #e7a0b8;
-  --sidebar-primary-foreground: #241820;
-  --sidebar-accent: #3a2a34;
-  --sidebar-accent-foreground: #f6f1ea;
-  --sidebar-border: #3a2c36;
-  --sidebar-ring: #e7a0b8;
-  --success: #7ec8c3;
-  --success-foreground: #10211e;
-  --warning: #e3c56b;
-  --warning-foreground: #241820;
   --film-rose: #e7a0b8;
   --film-cyan: #7ec8c3;
   --film-gold: #e3c56b;
@@ -154,19 +116,16 @@
     @apply border-border outline-ring/50;
   }
   html,
-  body {
+  body,
+  #root {
     @apply h-full overflow-hidden bg-background text-foreground antialiased;
+    color-scheme: light;
     caret-color: var(--foreground);
     scrollbar-color: color-mix(in srgb, var(--foreground) 28%, transparent) transparent;
   }
 
   ::selection {
     background: color-mix(in srgb, var(--film-rose) 72%, white);
-    color: var(--foreground);
-  }
-
-  .dark ::selection {
-    background: color-mix(in srgb, var(--film-rose) 42%, #241820);
     color: var(--foreground);
   }
 
@@ -396,6 +355,116 @@
     font-size: 1.85rem !important;
     line-height: 1.15 !important;
     letter-spacing: -0.03em;
+  }
+
+  .app-frame {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    flex-direction: column;
+    overflow: hidden;
+    padding-top: var(--window-titlebar-height);
+  }
+
+  .bismuth-mark {
+    width: 1.75rem;
+    height: 1.75rem;
+    max-width: 1.75rem;
+    max-height: 1.75rem;
+    flex: none;
+  }
+
+  .window-titlebar {
+    -webkit-app-region: drag;
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 200;
+    display: flex;
+    align-items: center;
+    height: var(--window-titlebar-height);
+    background: #241820;
+    color: #f6f1ea;
+    user-select: none;
+  }
+
+  .window-titlebar-label {
+    padding-left: 0.85rem;
+    font-size: 0.75rem;
+    line-height: 1;
+    letter-spacing: 0.01em;
+  }
+
+  .window-titlebar-controls {
+    -webkit-app-region: no-drag;
+    margin-left: auto;
+    display: flex;
+    height: 100%;
+  }
+
+  .window-titlebar-controls button {
+    -webkit-app-region: no-drag;
+    width: 2.75rem;
+    height: 100%;
+    display: grid;
+    place-items: center;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    padding: 0;
+  }
+
+  .window-titlebar-controls button:hover {
+    background: #3a2a34;
+  }
+
+  .window-titlebar-controls button[data-close]:hover {
+    background: #b42318;
+    color: #fff7f8;
+  }
+
+  .window-glyph {
+    width: 10px;
+    height: 10px;
+    display: block;
+  }
+
+  .window-glyph-min {
+    border-bottom: 1px solid currentColor;
+    height: 6px;
+  }
+
+  .window-glyph-max {
+    border: 1px solid currentColor;
+  }
+
+  .window-glyph-restore {
+    box-shadow: -2px -2px 0 -1px #241820, -2px -2px 0 0 currentColor;
+    border: 1px solid currentColor;
+  }
+
+  .window-glyph-close {
+    position: relative;
+  }
+
+  .window-glyph-close::before,
+  .window-glyph-close::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 0;
+    width: 1px;
+    height: 10px;
+    background: currentColor;
+  }
+
+  .window-glyph-close::before {
+    transform: rotate(45deg);
+  }
+
+  .window-glyph-close::after {
+    transform: rotate(-45deg);
   }
 
   .cabinet {

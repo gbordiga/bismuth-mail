@@ -15,9 +15,11 @@ export function BismuthMark({
   return (
     <svg
       viewBox="0 0 32 32"
+      width={28}
+      height={28}
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      className={cn("bismuth-mark size-7 shrink-0", className)}
+      className={cn("bismuth-mark shrink-0", className)}
       aria-hidden={decorative ? true : undefined}
       role={decorative ? undefined : "img"}
     >

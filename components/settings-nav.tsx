@@ -1,13 +1,13 @@
 "use client"
 
 import { usePathname } from "@/components/router-compat"
-import { DatabaseBackup, Mail, Server } from "lucide-react"
+import { HardDrive, Mail, Server } from "lucide-react"
 import { PageTab, PageTabs } from "@/components/page-layout"
 
 const items = [
   { href: "/smtp", label: "SMTP", icon: Server },
   { href: "/senders", label: "Senders", icon: Mail },
-  { href: "/backup", label: "Backup", icon: DatabaseBackup },
+  { href: "/backup", label: "Data", icon: HardDrive },
 ] as const
 
 export function SettingsNav() {

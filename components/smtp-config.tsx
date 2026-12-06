@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
+import { useRouter } from "@/components/router-compat"
 import { db, type SmtpConfig } from "@/lib/db"
 import { copyName } from "@/lib/operator"
 import { useDbTable } from "@/hooks/use-db-table"
@@ -79,6 +80,7 @@ function isResendConfig(config: Pick<SmtpConfig, "host">) {
 }
 
 export function SmtpConfigSection() {
+  const router = useRouter()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null)
@@ -191,7 +193,9 @@ export function SmtpConfigSection() {
       toast.success("Connection updated")
     } else {
       await db.smtpConfigs.add({ ...payload, createdAt: new Date() })
-      toast.success("Connection saved")
+      toast.success("Connection saved", {
+        action: { label: "Add a sender", onClick: () => router.push("/senders") },
+      })
     }
     setDialogOpen(false)
     loadConfigs()

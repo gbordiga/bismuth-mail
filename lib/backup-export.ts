@@ -1,6 +1,7 @@
 import { APP_VERSION } from "@/lib/app-version"
 import { type BackupData } from "@/lib/backup"
 import { markBackupExported } from "@/lib/backup-state"
+import { desktopBridge } from "@/lib/desktop"
 import { DB_SCHEMA_VERSION, db } from "@/lib/db"
 
 export {
@@ -45,6 +46,12 @@ export async function collectBackup(): Promise<BackupData> {
       templates,
     },
   }
+}
+
+export async function saveBackupToFolder() {
+  const json = JSON.stringify(await collectBackup())
+  await desktopBridge().invoke("backup:write", { json })
+  markBackupExported()
 }
 
 export function downloadBackupFile(backup: BackupData) {

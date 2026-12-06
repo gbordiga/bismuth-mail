@@ -1,52 +1,85 @@
 "use client"
 
-import { useCallback, useState } from "react"
-import { HardDriveDownload, Loader2 } from "lucide-react"
-import { collectBackup, downloadBackupFile } from "@/lib/backup-export"
+import { useCallback, useEffect, useState } from "react"
+import { FolderOpen, Loader2 } from "lucide-react"
+import { saveBackupToFolder } from "@/lib/backup-export"
+import { desktopBridge } from "@/lib/desktop"
+import { type FolderBackupSettings } from "@/lib/folder-backup"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 
-export function SidebarBackupButton({ className }: { className?: string }) {
-  const [exporting, setExporting] = useState(false)
+function folderName(folder: string) {
+  const parts = folder.split(/[/\\]/).filter(Boolean)
+  return parts[parts.length - 1] || folder
+}
 
-  const exportBackup = useCallback(async () => {
-    if (exporting) return
-    setExporting(true)
+export function SidebarBackupButton({ className }: { className?: string }) {
+  const [saving, setSaving] = useState(false)
+  const [folder, setFolder] = useState<string | null>(null)
+  const [ready, setReady] = useState(false)
+
+  useEffect(() => {
+    let bridge
     try {
-      downloadBackupFile(await collectBackup())
-      toast.success("Backup saved")
-    } catch (err) {
-      toast.error("Export failed: " + String(err))
-    } finally {
-      setExporting(false)
+      bridge = desktopBridge()
+    } catch {
+      setFolder(null)
+      setReady(true)
+      return
     }
-  }, [exporting])
+    void bridge
+      .invoke("backup:settings")
+      .then((settings) => setFolder((settings as FolderBackupSettings).folder))
+      .catch(() => setFolder(null))
+      .finally(() => setReady(true))
+  }, [])
+
+  const saveToFolder = useCallback(async () => {
+    if (saving) return
+    setSaving(true)
+    try {
+      let settings = (await desktopBridge().invoke("backup:settings")) as FolderBackupSettings
+      if (!settings.folder) {
+        settings = (await desktopBridge().invoke("backup:pick")) as FolderBackupSettings
+        setFolder(settings.folder)
+        if (!settings.folder) return
+      }
+      await saveBackupToFolder()
+      setFolder(settings.folder)
+      toast.success("Saved to folder")
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save to the folder")
+    } finally {
+      setSaving(false)
+    }
+  }, [saving])
+
+  const hint = !ready ? "Folder" : folder ? folderName(folder) : "Choose a folder"
 
   return (
     <button
       type="button"
-      disabled={exporting}
+      disabled={saving}
+      title={folder ?? "Choose a folder, then save there"}
       className={cn(
-        "group flex w-full items-center gap-3 rounded-sm border border-sidebar-border bg-sidebar-accent/40 px-3 py-2.5 text-left outline-none transition-[background-color,border-color,transform] duration-200",
-        "hover:border-sidebar-primary/45 hover:bg-sidebar-accent",
-        "focus-visible:ring-2 focus-visible:ring-sidebar-ring/60",
-        "active:scale-[0.99] disabled:pointer-events-none disabled:opacity-60",
+        "flex w-full items-center gap-2.5 px-3 py-2.5 text-left outline-none transition-colors",
+        "hover:bg-sidebar-accent",
+        "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring/60",
+        "disabled:pointer-events-none disabled:opacity-60",
         className,
       )}
-      onClick={() => void exportBackup()}
+      onClick={() => void saveToFolder()}
     >
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-[#1a1218] text-sidebar-foreground ring-1 ring-sidebar-border">
-        {exporting ? (
-          <Loader2 className="size-4 animate-spin" aria-hidden />
-        ) : (
-          <HardDriveDownload className="size-4" aria-hidden />
-        )}
-      </span>
+      {saving ? (
+        <Loader2 className="size-4 shrink-0 animate-spin text-sidebar-foreground/80" aria-hidden />
+      ) : (
+        <FolderOpen className="size-4 shrink-0 text-sidebar-foreground/80" aria-hidden />
+      )}
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium tracking-[-0.01em] text-sidebar-foreground">
-          {exporting ? "Saving…" : "Save backup"}
+        <span className="block text-[13px] font-medium tracking-[-0.01em] text-sidebar-foreground">
+          {saving ? "Saving…" : "Save backup"}
         </span>
-        <span className="block text-[11px] leading-snug text-sidebar-foreground/55">Download JSON file</span>
+        <span className="block truncate text-[11px] leading-snug text-muted-foreground">{hint}</span>
       </span>
     </button>
   )
