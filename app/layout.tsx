@@ -1,16 +1,56 @@
-import type { Metadata } from "next"
-import { Inter, JetBrains_Mono } from "next/font/google"
+import type { Metadata, Viewport } from "next"
+import { Fraunces, IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google"
 import { Toaster } from "sonner"
+import { InstallPrompt } from "@/components/install-prompt"
+import { PwaRegister } from "@/components/pwa-register"
 import { ThemeProvider } from "@/components/theme-provider"
+import { editorFontVariableClassName } from "@/lib/editor-font-faces"
 import "./globals.css"
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" })
-const jetbrains = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" })
+const fraunces = Fraunces({
+  subsets: ["latin"],
+  weight: ["500", "600"],
+  variable: "--font-fraunces",
+})
+const plexSans = IBM_Plex_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-plex-sans",
+})
+const plexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-plex-mono",
+})
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://bismuth-mail.vercel.app"),
   title: "Bismuth Mail",
-  description: "Self-hosted email platform — SMTP, subscriber lists, block editor, and campaigns",
+  description: "Write campaigns, keep lists, and send from this browser.",
+  applicationName: "Bismuth Mail",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Bismuth",
+  },
+  formatDetection: {
+    telephone: false,
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
+}
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#241820" },
+    { media: "(prefers-color-scheme: dark)", color: "#241820" },
+  ],
+  colorScheme: "light dark",
 }
 
 export default function RootLayout({
@@ -20,10 +60,14 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${inter.variable} ${jetbrains.variable} font-sans antialiased`}>
+      <body
+        className={`${fraunces.variable} ${plexSans.variable} ${plexMono.variable} ${editorFontVariableClassName} font-sans antialiased`}
+      >
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           {children}
-          <Toaster position="top-right" richColors />
+          <PwaRegister />
+          <InstallPrompt />
+          <Toaster position="bottom-right" />
         </ThemeProvider>
       </body>
     </html>

@@ -1,8 +1,14 @@
 "use client"
 
-import { useState, useRef } from "react"
-import { APP_VERSION } from "@/lib/app-version"
-import { DB_SCHEMA_VERSION, db } from "@/lib/db"
+import { useEffect, useState, useRef } from "react"
+import { db } from "@/lib/db"
+import {
+  collectBackup,
+  downloadBackupFile,
+  isBackupWarnOnCloseEnabled,
+  needsBackupPrompt,
+  setBackupWarnOnClose,
+} from "@/lib/backup-export"
 import { normalizeBackup, prepareRestorePayload, type BackupData } from "@/lib/backup"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card"
@@ -17,6 +23,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Page, PageHeader } from "@/components/page-layout"
+import { SettingsNav } from "@/components/settings-nav"
+import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import { toast } from "sonner"
 
 export function BackupSection() {
@@ -24,65 +34,25 @@ export function BackupSection() {
   const [importing, setImporting] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [importSummary, setImportSummary] = useState<BackupData | null>(null)
+  const [warnOnClose, setWarnOnClose] = useState(false)
+  const [backupStale, setBackupStale] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    setWarnOnClose(isBackupWarnOnCloseEnabled())
+    setBackupStale(needsBackupPrompt())
+  }, [])
+
+  function handleWarnOnCloseChange(enabled: boolean) {
+    setBackupWarnOnClose(enabled)
+    setWarnOnClose(enabled)
+  }
 
   async function handleExport() {
     setExporting(true)
     try {
-      const [
-        smtpConfigs,
-        senders,
-        emailLists,
-        contacts,
-        newsletters,
-        sendLogs,
-        suppressedEmails,
-        contactTags,
-        segments,
-        templates,
-      ] = await Promise.all([
-        db.smtpConfigs.toArray(),
-        db.senders.toArray(),
-        db.emailLists.toArray(),
-        db.contacts.toArray(),
-        db.newsletters.toArray(),
-        db.sendLogs.toArray(),
-        db.suppressedEmails.toArray(),
-        db.contactTags.toArray(),
-        db.segments.toArray(),
-        db.templates.toArray(),
-      ])
-
-      const backup: BackupData = {
-        version: 2,
-        exportedAt: new Date().toISOString(),
-        appVersion: APP_VERSION,
-        dbSchemaVersion: DB_SCHEMA_VERSION,
-        payload: {
-          smtpConfigs,
-          senders,
-          emailLists,
-          contacts,
-          newsletters,
-          sendLogs,
-          suppressedEmails,
-          contactTags,
-          segments,
-          templates,
-        },
-      }
-
-      const blob = new Blob([JSON.stringify(backup, null, 2)], {
-        type: "application/json",
-      })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement("a")
-      a.href = url
-      a.download = `bismuth-mail-backup-${new Date().toISOString().slice(0, 10)}.json`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
+      downloadBackupFile(await collectBackup())
+      setBackupStale(false)
       toast.success("Backup exported successfully")
     } catch (err) {
       toast.error("Export failed: " + String(err))
@@ -135,7 +105,6 @@ export function BackupSection() {
       db.sendLogs,
       db.suppressedEmails,
       db.contactTags,
-      db.segments,
       db.templates,
     ]
     const snapshot = {
@@ -147,7 +116,6 @@ export function BackupSection() {
       sendLogs: await db.sendLogs.toArray(),
       suppressedEmails: await db.suppressedEmails.toArray(),
       contactTags: await db.contactTags.toArray(),
-      segments: await db.segments.toArray(),
       templates: await db.templates.toArray(),
     }
     const payload = prepareRestorePayload(importSummary.payload)
@@ -168,9 +136,6 @@ export function BackupSection() {
         }
         if (payload.contactTags.length > 0) {
           await db.contactTags.bulkAdd(payload.contactTags as Parameters<typeof db.contactTags.bulkAdd>[0])
-        }
-        if (payload.segments.length > 0) {
-          await db.segments.bulkAdd(payload.segments as Parameters<typeof db.segments.bulkAdd>[0])
         }
         if (payload.templates.length > 0) {
           await db.templates.bulkAdd(payload.templates as Parameters<typeof db.templates.bulkAdd>[0])
@@ -195,9 +160,6 @@ export function BackupSection() {
           if (snapshot.contactTags.length > 0) {
             await db.contactTags.bulkAdd(snapshot.contactTags)
           }
-          if (snapshot.segments.length > 0) {
-            await db.segments.bulkAdd(snapshot.segments)
-          }
           if (snapshot.templates.length > 0) {
             await db.templates.bulkAdd(snapshot.templates)
           }
@@ -212,22 +174,14 @@ export function BackupSection() {
   }
 
   return (
-    <div className="content-area">
-      <div className="section-header">
-        <div>
-          <h2 className="section-title">Backup & Restore</h2>
-          <p className="section-description">
-            Export or import all your data including SMTP configs, senders, lists, contacts, campaigns, send logs,
-            suppressed emails, tags, segments, and templates
-          </p>
-        </div>
-      </div>
+    <Page>
+      <PageHeader title="Settings" tabs={<SettingsNav />} />
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
+      <div className="grid gap-5 md:grid-cols-2">
+        <Card className="compact-card shadow-none">
           <CardContent className="flex flex-col items-center gap-4 p-6">
-            <div className="flex size-14 items-center justify-center rounded-full bg-primary/10">
-              <Download className="size-7 text-primary" />
+            <div className="empty-state-icon">
+              <Download className="size-7" />
             </div>
             <div className="text-center">
               <CardTitle className="mb-1 text-base">Export Backup</CardTitle>
@@ -238,12 +192,12 @@ export function BackupSection() {
             <Button onClick={handleExport} disabled={exporting} className="w-full">
               {exporting ? (
                 <>
-                  <Loader2 className="mr-2 size-4 animate-spin" />
+                  <Loader2 className="size-4 animate-spin" />
                   Exporting...
                 </>
               ) : (
                 <>
-                  <Download className="mr-2 size-4" />
+                  <Download className="size-4" />
                   Export All Data
                 </>
               )}
@@ -251,10 +205,10 @@ export function BackupSection() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="compact-card shadow-none">
           <CardContent className="flex flex-col items-center gap-4 p-6">
-            <div className="flex size-14 items-center justify-center rounded-full bg-warning/10">
-              <Upload className="size-7 text-warning-foreground" />
+            <div className="empty-state-icon bg-warning/10 text-warning-foreground">
+              <Upload className="size-7" />
             </div>
             <div className="text-center">
               <CardTitle className="mb-1 text-base">Import Backup</CardTitle>
@@ -266,12 +220,12 @@ export function BackupSection() {
             <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={importing} className="w-full">
               {importing ? (
                 <>
-                  <Loader2 className="mr-2 size-4 animate-spin" />
+                  <Loader2 className="size-4 animate-spin" />
                   Importing...
                 </>
               ) : (
                 <>
-                  <Upload className="mr-2 size-4" />
+                  <Upload className="size-4" />
                   Select Backup File
                 </>
               )}
@@ -279,6 +233,33 @@ export function BackupSection() {
           </CardContent>
         </Card>
       </div>
+
+      <Card className="compact-card shadow-none">
+        <CardContent className="settings-section">
+          <div className="flex items-start justify-between gap-4">
+            <div className="grid gap-1">
+              <Label htmlFor="backup-warn-close" className="settings-section-title">
+                Warn when closing the tab
+              </Label>
+              <p className="text-sm text-muted-foreground">
+                If enabled, the browser may ask you to stay when you have local changes and no export since those changes.
+                Off by default.
+              </p>
+              {backupStale && (
+                <p className="text-sm text-warning-foreground">
+                  You have changes that are not covered by your last export — consider downloading a backup.
+                </p>
+              )}
+            </div>
+            <Switch
+              id="backup-warn-close"
+              checked={warnOnClose}
+              onCheckedChange={handleWarnOnCloseChange}
+              aria-label="Warn when closing the tab without a recent backup"
+            />
+          </div>
+        </CardContent>
+      </Card>
 
       <Alert className="bg-muted/20">
         <Info />
@@ -290,15 +271,14 @@ export function BackupSection() {
           </p>
           <p>Use the export feature to create backups before clearing browser data or switching devices.</p>
           <div className="mt-2 flex flex-wrap gap-2">
-            <Badge variant="outline">SMTP Configs</Badge>
+            <Badge variant="outline">Servers</Badge>
             <Badge variant="outline">Senders</Badge>
-            <Badge variant="outline">Email Lists</Badge>
+            <Badge variant="outline">Lists</Badge>
             <Badge variant="outline">Contacts</Badge>
-            <Badge variant="outline">Campaigns</Badge>
-            <Badge variant="outline">Send Logs</Badge>
+            <Badge variant="outline">Messages</Badge>
+            <Badge variant="outline">Deliveries</Badge>
             <Badge variant="outline">Suppressed emails</Badge>
             <Badge variant="outline">Tags</Badge>
-            <Badge variant="outline">Segments</Badge>
             <Badge variant="outline">Templates</Badge>
           </div>
         </AlertDescription>
@@ -322,7 +302,7 @@ export function BackupSection() {
               <p className="mb-2 text-sm font-medium text-foreground">Backup contents:</p>
               <div className="grid grid-cols-2 gap-2 text-sm">
                 <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
-                  <span className="text-muted-foreground">SMTP Configs</span>
+                  <span className="text-muted-foreground">Servers</span>
                   <Badge variant="secondary">{importSummary.payload.smtpConfigs.length}</Badge>
                 </div>
                 <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
@@ -330,7 +310,7 @@ export function BackupSection() {
                   <Badge variant="secondary">{importSummary.payload.senders.length}</Badge>
                 </div>
                 <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
-                  <span className="text-muted-foreground">Email Lists</span>
+                  <span className="text-muted-foreground">Lists</span>
                   <Badge variant="secondary">{importSummary.payload.emailLists.length}</Badge>
                 </div>
                 <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
@@ -338,11 +318,11 @@ export function BackupSection() {
                   <Badge variant="secondary">{importSummary.payload.contacts.length}</Badge>
                 </div>
                 <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
-                  <span className="text-muted-foreground">Campaigns</span>
+                  <span className="text-muted-foreground">Messages</span>
                   <Badge variant="secondary">{importSummary.payload.newsletters.length}</Badge>
                 </div>
                 <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
-                  <span className="text-muted-foreground">Send Logs</span>
+                  <span className="text-muted-foreground">Deliveries</span>
                   <Badge variant="secondary">{importSummary.payload.sendLogs.length}</Badge>
                 </div>
                 <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
@@ -352,10 +332,6 @@ export function BackupSection() {
                 <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
                   <span className="text-muted-foreground">Tags</span>
                   <Badge variant="secondary">{importSummary.payload.contactTags.length}</Badge>
-                </div>
-                <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
-                  <span className="text-muted-foreground">Segments</span>
-                  <Badge variant="secondary">{importSummary.payload.segments.length}</Badge>
                 </div>
                 <div className="flex items-center justify-between rounded bg-card px-3 py-1.5">
                   <span className="text-muted-foreground">Templates</span>
@@ -377,12 +353,12 @@ export function BackupSection() {
               Cancel
             </Button>
             <Button variant="destructive" onClick={handleImport}>
-              <Upload className="mr-2 size-4" />
+              <Upload className="size-4" />
               Replace All Data
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Page>
   )
 }

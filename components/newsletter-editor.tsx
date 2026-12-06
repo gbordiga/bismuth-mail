@@ -3,9 +3,12 @@
 import { useState, useEffect, useCallback, useRef, type ReactNode } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { liveQuery } from "dexie"
 import { useDbQuery } from "@/hooks/use-db-table"
-import { db, type Newsletter, type Sender, type EmailList, type Contact, type Segment, type Template } from "@/lib/db"
+import { db, type Newsletter, type Sender, type EmailList, type Contact, type Template } from "@/lib/db"
 import { useCampaignLeaveGuard } from "@/components/campaign-leave-context"
+import { Page } from "@/components/page-layout"
+import { SendConfirmDialog, type SendConfirmFlags } from "@/components/send-confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -33,7 +36,9 @@ import {
   ArrowUp,
   ArrowDown,
   Code,
+  Check,
   ChevronDown,
+  SlidersHorizontal,
   Braces,
   Columns2,
   Upload,
@@ -44,14 +49,8 @@ import {
   X,
   LayoutTemplate,
   BookmarkPlus,
-  Save,
   CircleQuestionMark,
-  Mail,
-  Users,
-  Funnel,
-  TextQuote,
-  Link2,
-  type LucideIcon,
+  ScrollText,
 } from "lucide-react"
 import { toast } from "sonner"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -83,8 +82,10 @@ import {
   campaignPhasePath,
   canPersistCampaignDraft,
   isCampaignDraftDirty,
+  isSendReady,
   type CampaignDraftFields,
 } from "@/lib/operator"
+import { useSending } from "@/lib/sending-context"
 
 function generateId() {
   return Math.random().toString(36).substring(2, 9)
@@ -198,10 +199,25 @@ function FilePickerButton({
 type ContentBlockType = Exclude<BlockType, "attachment">
 
 function FieldHint({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
   return (
-    <Tooltip>
+    <Tooltip open={open} onOpenChange={setOpen} delayDuration={200}>
       <TooltipTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" className="size-6 text-muted-foreground" aria-label={label}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          tabIndex={-1}
+          className="size-6 text-muted-foreground"
+          aria-label={label}
+          onPointerEnter={() => setOpen(true)}
+          onPointerLeave={() => setOpen(false)}
+          onFocus={(event) => {
+            // Popover autofocus must not open this hint
+            event.preventDefault()
+            setOpen(false)
+          }}
+        >
           <CircleQuestionMark className="size-3.5" />
         </Button>
       </TooltipTrigger>
@@ -212,134 +228,111 @@ function FieldHint({ label, children }: { label: string; children: ReactNode }) 
   )
 }
 
-function ComposeRow({
-  label,
-  htmlFor,
-  align = "center",
-  icon: Icon,
-  hint,
-  hintLabel,
-  children,
-}: {
-  label: string
-  htmlFor?: string
-  align?: "center" | "start"
-  icon?: LucideIcon
-  hint?: ReactNode
-  hintLabel?: string
-  children: ReactNode
-}) {
-  return (
-    <div
-      className={cn(
-        "grid grid-cols-1 gap-1 border-b px-4 py-2 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-3 sm:py-1.5",
-        align === "start" ? "sm:items-start" : "sm:items-center",
-      )}
-    >
-      <div className={cn("flex min-w-0 items-center gap-1.5 text-muted-foreground", align === "start" && "sm:pt-1")}>
-        {Icon ? <Icon className="size-3.5 shrink-0" aria-hidden /> : null}
-        <label htmlFor={htmlFor} className="shrink-0 text-sm whitespace-nowrap">
-          {label}
-        </label>
-        {hint ? <FieldHint label={hintLabel ?? `About ${label}`}>{hint}</FieldHint> : null}
-      </div>
-      <div className="min-w-0">{children}</div>
-    </div>
-  )
-}
-
 function ComposeToField({
   lists,
   selectedListIds,
   onToggle,
   listCounts,
-  recipientCount,
 }: {
   lists: EmailList[]
   selectedListIds: number[]
   onToggle: (id: number) => void
   listCounts: Record<number, number>
-  recipientCount: number
 }) {
+  const [open, setOpen] = useState(false)
   const selected = selectedListIds.map((id) => {
     const list = lists.find((item) => item.id === id)
     return { id, name: list?.name ?? "Removed list", missing: !list }
   })
-  const available = lists.filter((list) => list.id != null && !selectedListIds.includes(list.id))
+  const options = lists.filter((list) => list.id != null)
 
-  if (lists.length === 0 && selectedListIds.length === 0) {
-    return <p className="py-1 text-sm text-muted-foreground">Create a list before choosing recipients</p>
+  if (options.length === 0 && selectedListIds.length === 0) {
+    return <p className="py-1 text-sm text-muted-foreground">Create a list before choosing contacts</p>
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-1.5 py-1">
-      {selected.length === 0 ? (
-        <p className="text-sm text-amber-700 dark:text-amber-400">No recipients selected</p>
-      ) : (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {selected.map((item) => (
-            <span
-              key={item.id}
-              className="inline-flex max-w-full items-center gap-1 rounded-full border border-primary/30 bg-primary/10 py-0.5 pl-2.5 pr-0.5 text-xs text-primary"
-            >
-              <span className="truncate">{item.name}</span>
-              {!item.missing && listCounts[item.id] != null && (
-                <span className="shrink-0 text-primary/70">{listCounts[item.id]}</span>
-              )}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="size-6 shrink-0 text-primary/70 hover:text-destructive"
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          role="combobox"
+          aria-expanded={open}
+          aria-label="To"
+          className="flex h-auto min-h-8 w-full items-center justify-between gap-2 border-0 bg-transparent px-0 py-0 text-sm shadow-none outline-none focus-visible:ring-0"
+        >
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-left">
+            {selected.length === 0 ? (
+              <span className="text-muted-foreground">Select lists…</span>
+            ) : (
+              selected.map((item) => (
+                <span
+                  key={item.id}
+                  className="inline-flex max-w-full items-center gap-1 rounded-md border bg-secondary px-2 py-0.5 text-xs text-secondary-foreground"
+                >
+                  <span className="truncate">{item.name}</span>
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-destructive"
                     aria-label={`Remove ${item.name}`}
-                    onClick={() => onToggle(item.id)}
+                    onClick={(event) => {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      onToggle(item.id)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        onToggle(item.id)
+                      }
+                    }}
                   >
                     <X className="size-3" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Remove {item.name}</TooltipContent>
-              </Tooltip>
-            </span>
-          ))}
-          <span
-            className={cn(
-              "text-xs",
-              recipientCount === 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
+                  </span>
+                </span>
+              ))
             )}
-          >
-            {recipientCount === 1 ? "1 recipient" : `${recipientCount} recipients`}
           </span>
-        </div>
-      )}
-      {available.length > 0 && (
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-7 w-fit px-2 text-xs">
-              <Plus className="mr-1 size-3.5" />
-              Add list
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="w-72 p-2">
-            <p className="px-2 pb-1.5 text-xs text-muted-foreground">Choose who receives this email</p>
-            <div className="grid max-h-56 gap-0.5 overflow-y-auto">
-              {available.map((list) => (
-                <button
-                  key={list.id}
-                  type="button"
-                  className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
-                  onClick={() => onToggle(list.id!)}
+          <ChevronDown className="size-4 shrink-0 opacity-50" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-[var(--radix-popover-trigger-width)] min-w-[16rem] p-1"
+        onOpenAutoFocus={(event) => event.preventDefault()}
+      >
+        <div className="max-h-56 overflow-y-auto" role="listbox" aria-multiselectable="true">
+          {options.map((list) => {
+            const id = list.id!
+            const isSelected = selectedListIds.includes(id)
+            const count = listCounts[id] ?? 0
+            return (
+              <button
+                key={id}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                className="relative flex w-full cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-left text-sm outline-hidden hover:bg-accent hover:text-accent-foreground"
+                onClick={() => onToggle(id)}
+              >
+                <span className="min-w-0 flex-1 truncate">{list.name}</span>
+                <Badge
+                  variant="secondary"
+                  className="h-5 min-w-5 justify-center px-1.5 tabular-nums"
+                  aria-label={`${count} ${count === 1 ? "contact" : "contacts"}`}
                 >
-                  <span className="min-w-0 truncate">{list.name}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{listCounts[list.id!] ?? 0} contacts</span>
-                </button>
-              ))}
-            </div>
-          </PopoverContent>
-        </Popover>
-      )}
-    </div>
+                  {count}
+                </Badge>
+                <span className="absolute right-2 flex size-3.5 items-center justify-center">
+                  <Check className={cn("size-4", isSelected ? "opacity-100" : "opacity-0")} />
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -352,6 +345,8 @@ function BlockChrome({
   onRemove,
   disableUp,
   disableDown,
+  bare = false,
+  showReorder = true,
 }: {
   canInsertField: boolean
   mergeFields: string[]
@@ -361,9 +356,16 @@ function BlockChrome({
   onRemove: () => void
   disableUp: boolean
   disableDown: boolean
+  bare?: boolean
+  showReorder?: boolean
 }) {
   return (
-    <div className="flex shrink-0 items-center rounded-md border bg-muted/30 p-0.5">
+    <div
+      className={cn(
+        "flex shrink-0 items-center",
+        bare ? "gap-0.5" : "rounded-md border bg-muted/30 p-0.5",
+      )}
+    >
       {canInsertField && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -382,52 +384,54 @@ function BlockChrome({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              aria-label="Move block up"
-              onClick={onMoveUp}
-              disabled={disableUp}
-            >
-              <ArrowUp className="size-3.5" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Move up</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              aria-label="Move block down"
-              onClick={onMoveDown}
-              disabled={disableDown}
-            >
-              <ArrowDown className="size-3.5" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Move down</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7 text-muted-foreground hover:text-destructive"
-              aria-label="Remove block"
-              onClick={onRemove}
-            >
-              <Trash2 className="size-3.5" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Remove</TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+      {showReorder && (
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                aria-label="Move block up"
+                onClick={onMoveUp}
+                disabled={disableUp}
+              >
+                <ArrowUp className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Move up</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7"
+                aria-label="Move block down"
+                onClick={onMoveDown}
+                disabled={disableDown}
+              >
+                <ArrowDown className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Move down</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-7 text-muted-foreground hover:text-destructive"
+                aria-label="Remove block"
+                onClick={onRemove}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Remove</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      )}
     </div>
   )
 }
@@ -470,9 +474,11 @@ function BlockEditor({
     setBlocks(newBlocks)
   }
 
-  function blockChrome(block: EditorBlock, idx: number) {
+  function blockChrome(block: EditorBlock, idx: number, bare = false) {
     return (
       <BlockChrome
+        bare={bare}
+        showReorder={blocks.length > 1}
         canInsertField={
           (block.type === "text" || block.type === "html" || block.type === "button") && mergeFields.length > 0
         }
@@ -523,25 +529,72 @@ function BlockEditor({
 
   return (
     <div className="flex min-h-[320px] flex-col">
+      <div className="flex w-full flex-col">
       {blocks.length === 0 && (
-        <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">
-          <p className="text-sm font-medium">No blocks yet</p>
-          <p className="text-sm text-muted-foreground">Add text, an image, a button, or columns.</p>
+        <div className="flex flex-col items-start gap-1 px-6 py-10">
+          <p className="text-sm font-medium">This message is empty</p>
+          <p className="text-sm text-muted-foreground">Insert text, an image, or a button.</p>
         </div>
       )}
-      {blocks.map((block, idx) => (
+      {blocks.map((block, idx) => {
+        const isPrimaryText =
+          block.type === "text" && blocks.find((item) => item.type === "text")?.id === block.id
+        return (
         <div
           key={block.id}
-          className={cn("group px-3 py-2", activeBlockId === block.id ? "bg-muted/15" : "hover:bg-muted/10")}
+          className={cn("group py-2", activeBlockId === block.id && blocks.length > 1 && "bg-muted/15")}
           onClick={() => setActiveBlockId(block.id)}
         >
-          <div>
+          <div className={block.type === "text" ? undefined : "px-6"}>
             {block.type !== "text" && <div className="mb-1 flex justify-end">{blockChrome(block, idx)}</div>}
             {block.type === "text" && (
               <RichTextEditor
+                variant="letter"
+                placeholder="Write your message"
                 value={block.content}
                 onChange={(html) => updateBlock(block.id, { content: html })}
-                toolbarEnd={blockChrome(block, idx)}
+                toolbarEnd={blockChrome(block, idx, true)}
+                toolbarExtra={
+                  isPrimaryText ? (
+                    <>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button type="button" variant="ghost" size="sm" className="h-7 px-2">
+                            <Plus className="size-3.5" />
+                            Insert
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start">
+                          <DropdownMenuItem onClick={() => addBlock("text")}>
+                            <Type className="size-3.5" />
+                            Text
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => addBlock("image")}>
+                            <ImageIcon className="size-3.5" />
+                            Image
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => addBlock("button")}>
+                            <RectangleHorizontal className="size-3.5" />
+                            Button
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => addBlock("divider")}>
+                            <SeparatorHorizontal className="size-3.5" />
+                            Divider
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => addBlock("html")}>
+                            <Code className="size-3.5" />
+                            HTML
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => addBlock("columns")}>
+                            <Columns2 className="size-3.5" />
+                            Columns
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                      {footer}
+                    </>
+                  ) : undefined
+                }
               />
             )}
             {block.type === "image" && (
@@ -764,44 +817,48 @@ function BlockEditor({
             )}
           </div>
         </div>
-      ))}
+        )
+      })}
 
-      <div className="flex flex-wrap items-center gap-2 border-t px-3 py-2">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="outline" size="sm">
-              <Plus className="size-3.5" />
-              Add block
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            <DropdownMenuItem onClick={() => addBlock("text")}>
-              <Type className="size-3.5" />
-              Text
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => addBlock("image")}>
-              <ImageIcon className="size-3.5" />
-              Image
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => addBlock("button")}>
-              <RectangleHorizontal className="size-3.5" />
-              Button
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => addBlock("divider")}>
-              <SeparatorHorizontal className="size-3.5" />
-              Divider
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => addBlock("html")}>
-              <Code className="size-3.5" />
-              HTML
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => addBlock("columns")}>
-              <Columns2 className="size-3.5" />
-              Columns
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        {footer}
+      {!blocks.some((block) => block.type === "text") && (
+        <div className="flex flex-wrap items-center gap-2 border-t px-6 py-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="sm">
+                <Plus className="size-3.5" />
+                Insert
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onClick={() => addBlock("text")}>
+                <Type className="size-3.5" />
+                Text
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => addBlock("image")}>
+                <ImageIcon className="size-3.5" />
+                Image
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => addBlock("button")}>
+                <RectangleHorizontal className="size-3.5" />
+                Button
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => addBlock("divider")}>
+                <SeparatorHorizontal className="size-3.5" />
+                Divider
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => addBlock("html")}>
+                <Code className="size-3.5" />
+                HTML
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => addBlock("columns")}>
+                <Columns2 className="size-3.5" />
+                Columns
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {footer}
+        </div>
+      )}
       </div>
     </div>
   )
@@ -848,7 +905,7 @@ function CampaignAttachments({
   }
 
   return (
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <FilePickerButton
         id="campaign-attachment-add"
         accept="*/*"
@@ -889,21 +946,19 @@ function CampaignAttachments({
 export function CampaignCompose({ campaignId }: { campaignId: number | null }) {
   const router = useRouter()
   const loadComposeData = useCallback(async () => {
-    const [senders, lists, newsletter, segments, templates] = await Promise.all([
+    const [senders, lists, newsletter, templates] = await Promise.all([
       db.senders.toArray(),
       db.emailLists.toArray(),
       campaignId != null ? db.newsletters.get(campaignId) : Promise.resolve(undefined),
-      db.segments.orderBy("createdAt").reverse().toArray(),
       campaignId == null ? db.templates.orderBy("createdAt").reverse().toArray() : Promise.resolve([]),
     ])
-    return { senders, lists, newsletter: newsletter ?? null, segments, templates }
+    return { senders, lists, newsletter: newsletter ?? null, templates }
   }, [campaignId])
 
   const { data, error, loading } = useDbQuery(loadComposeData, {
     senders: [] as Sender[],
     lists: [] as EmailList[],
     newsletter: null as Newsletter | null,
-    segments: [] as Segment[],
     templates: [] as Template[],
   })
 
@@ -919,7 +974,7 @@ export function CampaignCompose({ campaignId }: { campaignId: number | null }) {
   }, [loading, campaignId, data.newsletter, router])
 
   if (loading || (campaignId != null && !data.newsletter)) {
-    return <p className="text-sm text-muted-foreground">Loading campaign…</p>
+    return <p className="text-sm text-muted-foreground">Loading message…</p>
   }
 
   return (
@@ -929,10 +984,14 @@ export function CampaignCompose({ campaignId }: { campaignId: number | null }) {
       newsletter={data.newsletter}
       senders={data.senders}
       lists={data.lists}
-      segments={data.segments}
       templates={data.templates}
     />
   )
+}
+
+function pointAtMissingCampaignField() {
+  document.getElementById("nl-subject")?.focus()
+  toast.error("Add a subject")
 }
 
 function CampaignComposeForm({
@@ -940,24 +999,22 @@ function CampaignComposeForm({
   newsletter,
   senders,
   lists,
-  segments,
   templates: initialTemplates,
 }: {
   campaignId: number | null
   newsletter: Newsletter | null
   senders: Sender[]
   lists: EmailList[]
-  segments: Segment[]
   templates: Template[]
 }) {
   const router = useRouter()
+  const { sending, startSend, abortSend, activeNewsletterId } = useSending()
   const initialBlocks = blocksFromNewsletter(newsletter)
   const initialName = newsletter?.name ?? ""
   const initialSubject = newsletter?.subject ?? ""
   const initialPreheader = newsletter?.preheader ?? ""
   const initialSenderId = newsletter?.senderId ?? senders[0]?.id ?? null
   const initialListIds = newsletter?.listIds ?? []
-  const initialSegmentId = newsletter?.segmentId ?? null
   const initialUtmEnabled = newsletter?.utmEnabled ?? false
   const initialDraft: CampaignDraftFields = {
     name: initialName,
@@ -965,7 +1022,6 @@ function CampaignComposeForm({
     preheader: initialPreheader,
     senderId: initialSenderId,
     listIds: initialListIds,
-    segmentId: initialSegmentId,
     utmEnabled: initialUtmEnabled,
     htmlContent: JSON.stringify(initialBlocks),
   }
@@ -978,7 +1034,6 @@ function CampaignComposeForm({
   const [preheader, setPreheader] = useState(initialPreheader)
   const [senderId, setSenderId] = useState<number | null>(initialSenderId)
   const [selectedListIds, setSelectedListIds] = useState<number[]>(initialListIds)
-  const [segmentId, setSegmentId] = useState<number | null>(initialSegmentId)
   const [utmEnabled, setUtmEnabled] = useState(initialUtmEnabled)
   const [templates, setTemplates] = useState<Template[]>(initialTemplates)
   const [templateDialogOpen, setTemplateDialogOpen] = useState(false)
@@ -991,6 +1046,8 @@ function CampaignComposeForm({
   const [saveStatus, setSaveStatus] = useState<"clean" | "dirty" | "saving" | "saved">("clean")
   const [baseline, setBaseline] = useState(initialBaseline)
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false)
+  const [sendConfirmOpen, setSendConfirmOpen] = useState(false)
+  const [sendConfirmFlags, setSendConfirmFlags] = useState<SendConfirmFlags | null>(null)
   const [listCounts, setListCounts] = useState<Record<number, number>>({})
   const [recipientCount, setRecipientCount] = useState(0)
   const previewRef = useRef<HTMLIFrameElement>(null)
@@ -1007,6 +1064,19 @@ function CampaignComposeForm({
     ...initialDraft,
   })
   const readOnly = editing != null && editing.status !== "draft"
+
+  useEffect(() => {
+    const id = editing?.id ?? campaignId
+    if (id == null) return
+    const subscription = liveQuery(() => db.newsletters.get(id)).subscribe({
+      next: (row) => {
+        if (!row) return
+        setEditing(row)
+        editingIdRef.current = row.id ?? id
+      },
+    })
+    return () => subscription.unsubscribe()
+  }, [editing?.id, campaignId])
 
   useEffect(() => {
     let cancelled = false
@@ -1031,13 +1101,13 @@ function CampaignComposeForm({
   useEffect(() => {
     if (selectedListIds.length === 0) return
     let cancelled = false
-    void resolveCampaignRecipients(selectedListIds, segmentId).then((contacts) => {
+    void resolveCampaignRecipients(selectedListIds).then((contacts) => {
       if (!cancelled) setRecipientCount(contacts.length)
     })
     return () => {
       cancelled = true
     }
-  }, [selectedListIds, segmentId])
+  }, [selectedListIds])
 
   const visibleRecipientCount = selectedListIds.length === 0 ? 0 : recipientCount
 
@@ -1053,12 +1123,11 @@ function CampaignComposeForm({
 
   function currentDraft(nextBlocks = blocks): CampaignDraftFields {
     return {
-      name,
+      name: subject.trim() || name.trim(),
       subject,
       preheader,
       senderId,
       listIds: selectedListIds,
-      segmentId,
       utmEnabled,
       htmlContent: JSON.stringify(nextBlocks),
     }
@@ -1079,12 +1148,11 @@ function CampaignComposeForm({
         preheader: draftRef.current.preheader,
         senderId: draftRef.current.senderId,
         listIds: draftRef.current.listIds,
-        segmentId: draftRef.current.segmentId,
         utmEnabled: draftRef.current.utmEnabled,
         htmlContent: draftRef.current.htmlContent,
       }
       if (!canPersistCampaignDraft(draft)) {
-        if (!options?.silent) toast.error("Name and subject are required")
+        if (!options?.silent) pointAtMissingCampaignField()
         return false
       }
       if (!isCampaignDraftDirty(draft, baselineRef.current)) {
@@ -1108,7 +1176,6 @@ function CampaignComposeForm({
           htmlContent: draft.htmlContent,
           senderId: draft.senderId,
           listIds: draft.listIds,
-          segmentId: draft.segmentId,
           utmEnabled: draft.utmEnabled,
           status: "draft",
           sentAt: null,
@@ -1165,7 +1232,6 @@ function CampaignComposeForm({
       preheader,
       senderId,
       listIds: selectedListIds,
-      segmentId,
       utmEnabled,
       htmlContent: JSON.stringify(blocks),
     }
@@ -1175,7 +1241,7 @@ function CampaignComposeForm({
       void persistDraftRef.current({ silent: true })
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [readOnly, name, subject, preheader, senderId, selectedListIds, segmentId, utmEnabled, blocks, baseline])
+  }, [readOnly, name, subject, preheader, senderId, selectedListIds, utmEnabled, blocks, baseline])
 
   useEffect(() => {
     return () => {
@@ -1190,7 +1256,6 @@ function CampaignComposeForm({
         htmlContent: draft.htmlContent,
         senderId: draft.senderId,
         listIds: draft.listIds,
-        segmentId: draft.segmentId,
         utmEnabled: draft.utmEnabled,
       })
     }
@@ -1206,13 +1271,50 @@ function CampaignComposeForm({
     }
     window.addEventListener("beforeunload", onBeforeUnload)
     return () => window.removeEventListener("beforeunload", onBeforeUnload)
-  }, [readOnly, name, subject, preheader, senderId, selectedListIds, segmentId, utmEnabled, blocks])
+  }, [readOnly, name, subject, preheader, senderId, selectedListIds, utmEnabled, blocks])
 
   async function handleReviewAndSend() {
     const ok = await persistDraft()
-    if (ok && editingIdRef.current != null) {
-      router.push(campaignPhasePath(editingIdRef.current, "send"))
+    if (!ok || editingIdRef.current == null) return
+
+    const sender = senders.find((item) => item.id === senderId)
+    const flags: SendConfirmFlags = {
+      senderReady: senderId != null,
+      smtpReady: Boolean(sender?.smtpConfigId),
+      listsReady: selectedListIds.length > 0,
+      hasRecipients: visibleRecipientCount > 0,
+      subjectReady: subject.trim().length > 0,
+      subject,
+      recipientCount: visibleRecipientCount,
+      listCount: selectedListIds.length,
+      subjectLong: subject.length > 78,
     }
+
+    if (!isSendReady(flags)) {
+      if (!flags.subjectReady) {
+        pointAtMissingCampaignField()
+      } else if (!flags.senderReady) {
+        document.getElementById("nl-from")?.focus()
+        toast.error("Choose a sender")
+      } else if (!flags.smtpReady) {
+        toast.error("Connect a server for this sender")
+      } else if (!flags.listsReady || !flags.hasRecipients) {
+        toast.error("Choose lists with contacts")
+      }
+      setSendConfirmFlags(flags)
+      setSendConfirmOpen(true)
+      return
+    }
+
+    setSendConfirmFlags(flags)
+    setSendConfirmOpen(true)
+  }
+
+  function handleConfirmSend() {
+    const id = editingIdRef.current
+    if (id == null) return
+    setSendConfirmOpen(false)
+    void startSend(id)
   }
 
   function resolveLeave(shouldLeave: boolean) {
@@ -1255,12 +1357,13 @@ function CampaignComposeForm({
   }
 
   async function handleSaveTemplate() {
-    if (!canPersistCampaignDraft({ name, subject })) {
-      toast.error("Name and subject are required")
+    const templateName = name.trim() || subject.trim()
+    if (!subject.trim() || !templateName) {
+      pointAtMissingCampaignField()
       return
     }
     const template = {
-      name: name.trim(),
+      name: templateName,
       subject: subject.trim(),
       preheader,
       htmlContent: JSON.stringify(blocksForTemplate(blocks)),
@@ -1278,7 +1381,7 @@ function CampaignComposeForm({
   }
 
   async function showPreview() {
-    const contacts = selectedListIds.length > 0 ? await resolveCampaignRecipients(selectedListIds, segmentId) : []
+    const contacts = selectedListIds.length > 0 ? await resolveCampaignRecipients(selectedListIds) : []
     const selected = contacts.find((contact) => contact.email === previewContactEmail) ?? contacts[0]
     setPreviewContacts(contacts)
     setPreviewContactEmail(selected?.email ?? "")
@@ -1366,182 +1469,242 @@ function CampaignComposeForm({
     </Dialog>
   )
 
+  async function resetCampaignToDraft() {
+    const id = editing?.id ?? campaignId
+    if (id == null) return
+    try {
+      await db.sendLogs.where("newsletterId").equals(id).delete()
+      await db.newsletters.update(id, { status: "draft", sentAt: null })
+      setEditing((current) => (current ? { ...current, status: "draft", sentAt: null } : current))
+      toast.success("Moved back to drafts")
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not reset this campaign")
+    }
+  }
+
   const isDirty = isCampaignDraftDirty(currentDraft(), baseline)
   const saveStatusLabel =
     saveStatus === "saving" ? "Saving…" : isDirty ? "Unsaved changes" : saveStatus === "saved" ? "Saved" : null
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+    <Page className="w-full">
       {readOnly && (
-        <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
-          {editing?.status === "sending"
-            ? "Sending is in progress. Compose is read-only."
-            : "This campaign was already sent. Reset to draft from Send to edit."}
-        </p>
+        <div className="inline-hint justify-between gap-3 text-foreground">
+          <p className="text-sm text-muted-foreground">
+            {editing?.status === "sending"
+              ? "Sending is in progress. This message stays read-only until it finishes or you stop it."
+              : "This message was already sent. Move it back to drafts to edit it."}
+          </p>
+          {editing?.status !== "sending" && (
+            <Button type="button" size="sm" variant="outline" onClick={() => void resetCampaignToDraft()}>
+              Edit again
+            </Button>
+          )}
+        </div>
       )}
-      <div className="flex flex-col gap-3">
-        <Input
-          id="nl-name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Untitled campaign"
-          aria-label="Campaign name"
-          disabled={readOnly}
-          className="h-9 border-0 bg-transparent px-0 text-xl font-semibold shadow-none focus-visible:ring-0"
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="action-cluster">
+
+      <div className="compact-card overflow-hidden">
+        <div className={cn(readOnly && "pointer-events-none opacity-80")}>
+          <div className="mail-field sm:items-center">
+            <span className="mail-field-label inline-flex items-center gap-2 pt-0">
+              To
+              {selectedListIds.length > 0 && (
+                <Badge
+                  variant="secondary"
+                  className={cn(
+                    "h-5 min-w-5 justify-center px-1.5 tabular-nums",
+                    visibleRecipientCount === 0 && "text-amber-700 dark:text-amber-400",
+                  )}
+                  aria-label={`${visibleRecipientCount} ${visibleRecipientCount === 1 ? "contact" : "contacts"}`}
+                >
+                  {visibleRecipientCount}
+                </Badge>
+              )}
+            </span>
+            <ComposeToField
+              lists={lists}
+              selectedListIds={selectedListIds}
+              onToggle={toggleListSelection}
+              listCounts={listCounts}
+            />
+          </div>
+          <div className="mail-field sm:items-center">
+            <label htmlFor="nl-from" className="mail-field-label pt-0">
+              From
+            </label>
+            <Select value={senderId ? String(senderId) : ""} onValueChange={(v) => setSenderId(parseInt(v))}>
+              <SelectTrigger id="nl-from" className="h-8 w-full border-0 px-0 shadow-none focus-visible:ring-0">
+                <SelectValue placeholder="Choose a sender" />
+              </SelectTrigger>
+              <SelectContent>
+                {senders.map((s) => (
+                  <SelectItem key={s.id} value={String(s.id)}>
+                    {s.name} ({s.email})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="mail-field">
+            <label htmlFor="nl-subject" className="mail-field-label">
+              Subject
+            </label>
+            <Input
+              id="nl-subject"
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              placeholder="Subject"
+              disabled={readOnly}
+              className="h-8 border-0 px-0 shadow-none focus-visible:ring-0"
+            />
+          </div>
+
+          <BlockEditor
+            blocks={contentBlocks}
+            setBlocks={(content) =>
+              setBlocks((prev) => mergeCampaignBlocks(content, splitCampaignBlocks(prev).attachments))
+            }
+            mergeFields={mergeFields}
+            footer={
+              <CampaignAttachments
+                attachments={attachmentBlocks}
+                setAttachments={(attachments) =>
+                  setBlocks((prev) => mergeCampaignBlocks(splitCampaignBlocks(prev).content, attachments))
+                }
+              />
+            }
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t px-6 py-3">
+          {sending && activeNewsletterId === (editing?.id ?? campaignId) ? (
+            <Button type="button" variant="outline" onClick={() => abortSend()}>
+              Stop send
+            </Button>
+          ) : !readOnly ? (
+            <>
+              <Button type="button" onClick={() => void handleReviewAndSend()} disabled={sending}>
+                <Send className="size-4" />
+                Send
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => void persistDraft()}>
+                Save draft
+              </Button>
+            </>
+          ) : editing?.status === "sending" ? (
+            <Button
+              type="button"
+              onClick={() => editing.id != null && void startSend(editing.id)}
+              disabled={sending}
+            >
+              <Send className="size-4" />
+              Resume send
+            </Button>
+          ) : editing?.status === "sent_with_errors" ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => editing.id != null && void startSend(editing.id, { retryFailedOnly: true })}
+              disabled={sending}
+            >
+              <Send className="size-4" />
+              Retry failed
+            </Button>
+          ) : null}
+          {editing?.id != null && editing.status !== "draft" && (
+            <Button type="button" variant="ghost" asChild>
+              <Link href={campaignPhasePath(editing.id, "logs")}>
+                <ScrollText className="size-4" />
+                Delivery
+              </Link>
+            </Button>
+          )}
+          {saveStatusLabel && <span className="text-sm text-muted-foreground">{saveStatusLabel}</span>}
+          <div className="ml-auto flex flex-wrap items-center gap-1">
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="ghost" size="sm">
+                  <SlidersHorizontal className="size-4" />
+                  Options
+                  {(preheader.trim() || utmEnabled) && (
+                    <span className="size-1.5 rounded-full bg-primary" aria-hidden />
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                className="w-80 space-y-4 p-4"
+                onOpenAutoFocus={(event) => {
+                  event.preventDefault()
+                  document.getElementById("nl-preheader")?.focus()
+                }}
+              >
+                <div className={cn("space-y-4", readOnly && "pointer-events-none opacity-80")}>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1">
+                      <Label htmlFor="nl-preheader" className="text-sm font-normal text-muted-foreground">
+                        Preheader
+                      </Label>
+                      <FieldHint label="About the preheader">
+                        Inbox preview text shown next to the subject. It stays hidden in the email body.
+                      </FieldHint>
+                    </div>
+                    <Input
+                      id="nl-preheader"
+                      value={preheader}
+                      onChange={(e) => setPreheader(e.target.value)}
+                      placeholder="Inbox preview text"
+                      className="h-9"
+                    />
+                  </div>
+                  <div className="flex items-start gap-3">
+                    <Switch id="nl-utm" checked={utmEnabled} onCheckedChange={setUtmEnabled} className="mt-0.5" />
+                    <div className="flex min-w-0 items-center gap-1">
+                      <Label htmlFor="nl-utm" className="font-normal">
+                        Tag web links with a source
+                      </Label>
+                      <FieldHint label="About UTM parameters">
+                        Appends utm_source=bismuth, utm_medium=email, and utm_campaign from the message name to
+                        http and https links only. This does not track clicks.
+                      </FieldHint>
+                    </div>
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
             {campaignId == null && (
-              <Button type="button" variant="outline" onClick={() => setTemplateDialogOpen(true)}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setTemplateDialogOpen(true)}>
                 <LayoutTemplate className="size-4" />
                 From template
               </Button>
             )}
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button type="button" variant="outline" onClick={() => void handleSaveTemplate()}>
+                <Button type="button" variant="ghost" size="sm" onClick={() => void handleSaveTemplate()}>
                   <BookmarkPlus className="size-4" />
                   Save as template
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom" className="max-w-64 text-left">
-                Copies this content into a template and drops attachments. A template is not a sendable campaign.
+                Copies this content into a template and drops attachments. A template is not a sendable message.
               </TooltipContent>
             </Tooltip>
-            <Button type="button" variant="outline" onClick={() => void showPreview()}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => void showPreview()}>
               <Eye className="size-4" />
               Preview
             </Button>
           </div>
-          {!readOnly && (
-            <div className="action-cluster ml-auto w-full justify-end sm:w-auto">
-              {saveStatusLabel && <span className="text-sm text-muted-foreground">{saveStatusLabel}</span>}
-              <Button type="button" variant="outline" onClick={() => void persistDraft()}>
-                <Save className="size-4" />
-                Save
-              </Button>
-              <Button type="button" onClick={() => void handleReviewAndSend()}>
-                <Send className="size-4" />
-                Review & Send
-              </Button>
-            </div>
-          )}
         </div>
       </div>
 
-      <div className={cn("overflow-hidden rounded-xl border bg-card", readOnly && "pointer-events-none opacity-80")}>
-        <ComposeRow label="From" icon={Mail}>
-          <Select value={senderId ? String(senderId) : ""} onValueChange={(v) => setSenderId(parseInt(v))}>
-            <SelectTrigger className="h-8 w-full border-0 px-0 shadow-none focus-visible:ring-0">
-              <SelectValue placeholder="Select sender" />
-            </SelectTrigger>
-            <SelectContent>
-              {senders.map((s) => (
-                <SelectItem key={s.id} value={String(s.id)}>
-                  {s.name} ({s.email})
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </ComposeRow>
-        <ComposeRow label="To" icon={Users} align="start">
-          <ComposeToField
-            lists={lists}
-            selectedListIds={selectedListIds}
-            onToggle={toggleListSelection}
-            listCounts={listCounts}
-            recipientCount={visibleRecipientCount}
-          />
-        </ComposeRow>
-        <ComposeRow
-          label="Segment"
-          htmlFor="nl-segment"
-          icon={Funnel}
-          hint="Filters the chosen lists. It does not replace them."
-          hintLabel="About segments"
-        >
-          <div className="flex min-w-0 flex-col items-stretch gap-1 sm:flex-row sm:items-center sm:gap-2">
-            <Select
-              value={
-                segmentId != null && segments.some((segment) => segment.id === segmentId) ? String(segmentId) : "all"
-              }
-              onValueChange={(value) => setSegmentId(value === "all" ? null : Number(value))}
-            >
-              <SelectTrigger
-                id="nl-segment"
-                className="h-8 w-full min-w-0 border-0 px-0 shadow-none focus-visible:ring-0 sm:flex-1"
-              >
-                <SelectValue placeholder="All contacts in the selected lists" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All contacts in the selected lists</SelectItem>
-                {segments.map((segment) => (
-                  <SelectItem key={segment.id} value={String(segment.id)}>
-                    {segment.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button variant="ghost" size="sm" className="h-8 shrink-0 self-start px-2 text-muted-foreground" asChild>
-              <Link href="/lists">Manage segments</Link>
-            </Button>
-          </div>
-        </ComposeRow>
-        <ComposeRow label="Subject" htmlFor="nl-subject" icon={Type}>
-          <Input
-            id="nl-subject"
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            placeholder="Subject"
-            className="h-8 border-0 px-0 shadow-none focus-visible:ring-0"
-          />
-        </ComposeRow>
-        <ComposeRow
-          label="Preheader"
-          htmlFor="nl-preheader"
-          icon={TextQuote}
-          hint="Inbox preview text shown next to the subject. It stays hidden in the email body."
-          hintLabel="About the preheader"
-        >
-          <Input
-            id="nl-preheader"
-            value={preheader}
-            onChange={(e) => setPreheader(e.target.value)}
-            placeholder="Inbox preview text"
-            className="h-8 border-0 px-0 shadow-none focus-visible:ring-0"
-          />
-        </ComposeRow>
-        <ComposeRow
-          label="UTM"
-          htmlFor="nl-utm"
-          icon={Link2}
-          hint="Appends utm_source=bismuth, utm_medium=email, and utm_campaign from the campaign name to http and https links only. This does not track clicks."
-          hintLabel="About UTM parameters"
-        >
-          <div className="flex items-center gap-2 py-1">
-            <Switch id="nl-utm" checked={utmEnabled} onCheckedChange={setUtmEnabled} />
-            <Label htmlFor="nl-utm" className="font-normal text-muted-foreground">
-              Add campaign parameters to web links
-            </Label>
-          </div>
-        </ComposeRow>
-
-        <BlockEditor
-          blocks={contentBlocks}
-          setBlocks={(content) =>
-            setBlocks((prev) => mergeCampaignBlocks(content, splitCampaignBlocks(prev).attachments))
-          }
-          mergeFields={mergeFields}
-          footer={
-            <CampaignAttachments
-              attachments={attachmentBlocks}
-              setAttachments={(attachments) =>
-                setBlocks((prev) => mergeCampaignBlocks(splitCampaignBlocks(prev).content, attachments))
-              }
-            />
-          }
+      {sendConfirmFlags && (
+        <SendConfirmDialog
+          open={sendConfirmOpen}
+          onOpenChange={setSendConfirmOpen}
+          flags={sendConfirmFlags}
+          onConfirm={handleConfirmSend}
+          confirming={sending}
         />
-      </div>
+      )}
 
       {previewDialog}
 
@@ -1603,7 +1766,7 @@ function CampaignComposeForm({
           <AlertDialogHeader>
             <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
             <AlertDialogDescription>
-              This campaign needs a name and subject before it can be saved. Going back now discards your changes.
+              This message needs a subject before it can be saved. Going back now discards your changes.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1617,7 +1780,7 @@ function CampaignComposeForm({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </Page>
   )
 }
 

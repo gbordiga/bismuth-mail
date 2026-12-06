@@ -7,8 +7,6 @@ import { useDbTable } from "@/hooks/use-db-table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -17,9 +15,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Badge } from "@/components/ui/badge"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,7 +33,22 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Plus, Pencil, Trash2, Server, ShieldCheck, Copy } from "lucide-react"
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  Server,
+  ShieldCheck,
+  Copy,
+  ChevronDown,
+  MoreHorizontal,
+  KeyRound,
+  Unplug,
+} from "lucide-react"
+import { clearResendSession, ensureResendAccessToken, readResendSession, startResendConnect } from "@/lib/resend-auth"
+import { Page, PageEmpty, PageHeader, PageList, PageListHeader, PageRow } from "@/components/page-layout"
+import { SettingsNav } from "@/components/settings-nav"
+import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 
 const emptyConfig: Omit<SmtpConfig, "id" | "createdAt"> = {
@@ -44,12 +62,34 @@ const emptyConfig: Omit<SmtpConfig, "id" | "createdAt"> = {
   maxConnections: 5,
 }
 
+const resendPreset: Omit<SmtpConfig, "id" | "createdAt"> = {
+  name: "Resend",
+  host: "smtp.resend.com",
+  port: 465,
+  secure: true,
+  username: "resend",
+  password: "",
+  delayMs: 0,
+  maxConnections: 2,
+}
+
+function isResendConfig(config: Pick<SmtpConfig, "host">) {
+  return config.host === "smtp.resend.com"
+}
+
 export function SmtpConfigSection() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null)
   const [form, setForm] = useState(emptyConfig)
   const [testing, setTesting] = useState(false)
+  const [connectingResend, setConnectingResend] = useState(false)
+  const [resendConnected, setResendConnected] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
+
+  useEffect(() => {
+    setResendConnected(readResendSession() != null)
+  }, [dialogOpen])
 
   const loadConfigsQuery = useCallback(async () => {
     return db.smtpConfigs.orderBy("createdAt").reverse().toArray()
@@ -63,9 +103,28 @@ export function SmtpConfigSection() {
     }
   }, [error])
 
-  function openCreate() {
+  const resendForm = isResendConfig(form)
+
+  function openCreateSmtp() {
     setEditingId(null)
     setForm(emptyConfig)
+    setShowAdvanced(false)
+    setDialogOpen(true)
+  }
+
+  function openResend(config?: SmtpConfig) {
+    if (config) {
+      openEdit(config)
+      return
+    }
+    const existing = configs.find((item) => isResendConfig(item))
+    if (existing) {
+      openEdit(existing)
+      return
+    }
+    setEditingId(null)
+    setForm(resendPreset)
+    setShowAdvanced(false)
     setDialogOpen(true)
   }
 
@@ -81,20 +140,36 @@ export function SmtpConfigSection() {
       delayMs: config.delayMs ?? 0,
       maxConnections: config.maxConnections ?? 5,
     })
+    setShowAdvanced((config.delayMs ?? 0) > 0 || (config.maxConnections ?? 5) !== 5)
     setDialogOpen(true)
   }
 
   async function handleSave() {
-    if (!form.name || !form.host || !form.username) {
-      toast.error("Please fill in all required fields")
+    if (!form.name.trim()) {
+      toast.error("Give this connection a name")
       return
     }
+    if (resendForm) {
+      const hasKey = form.password.trim().length > 0
+      if (!hasKey && !resendConnected) {
+        toast.error("Connect Resend or paste an API key")
+        return
+      }
+    } else if (!form.host.trim() || !form.username.trim()) {
+      toast.error("Host and username are required")
+      return
+    }
+
+    const payload = resendForm
+      ? { ...resendPreset, name: form.name.trim(), password: form.password.trim() }
+      : { ...form, name: form.name.trim() }
+
     if (editingId) {
-      await db.smtpConfigs.update(editingId, { ...form })
-      toast.success("SMTP configuration updated")
+      await db.smtpConfigs.update(editingId, payload)
+      toast.success("Connection updated")
     } else {
-      await db.smtpConfigs.add({ ...form, createdAt: new Date() })
-      toast.success("SMTP configuration created")
+      await db.smtpConfigs.add({ ...payload, createdAt: new Date() })
+      toast.success("Connection saved")
     }
     setDialogOpen(false)
     loadConfigs()
@@ -113,7 +188,7 @@ export function SmtpConfigSection() {
     if (!pendingDeleteId) return
     await db.smtpConfigs.delete(pendingDeleteId)
     setPendingDeleteId(null)
-    toast.success("SMTP configuration deleted")
+    toast.success("Connection deleted")
     loadConfigs()
   }
 
@@ -124,257 +199,391 @@ export function SmtpConfigSection() {
     loadConfigs()
   }
 
+  async function handleConnectResend() {
+    setConnectingResend(true)
+    try {
+      await startResendConnect()
+    } catch (err: unknown) {
+      setConnectingResend(false)
+      toast.error(err instanceof Error ? err.message : "Could not connect Resend")
+    }
+  }
+
+  function handleDisconnectResend() {
+    clearResendSession()
+    setResendConnected(false)
+    toast.success("Resend disconnected")
+  }
+
   async function handleTest() {
     setTesting(true)
     try {
+      if (resendForm) {
+        const typedKey = form.password.trim()
+        const token = typedKey || (readResendSession() ? await ensureResendAccessToken() : "")
+        if (!token) {
+          toast.error("Connect Resend or paste an API key first")
+          return
+        }
+        const res = await fetch("/api/resend/test", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        const data = await res.json()
+        if (data.success) toast.success("Resend connection successful")
+        else toast.error(data.message || "Resend connection failed")
+        return
+      }
+
       const res = await fetch("/api/smtp/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
       })
       const data = await res.json()
-      if (data.success) {
-        toast.success("Connection successful!")
-      } else {
-        toast.error(`Connection failed: ${data.message ?? data.error ?? "Unknown SMTP error"}`)
-      }
+      if (data.success) toast.success("Connection successful")
+      else toast.error(`Connection failed: ${data.message ?? data.error ?? "Unknown SMTP error"}`)
     } catch {
-      toast.error("Could not test connection (server error)")
+      toast.error("Could not test connection")
     } finally {
       setTesting(false)
     }
   }
 
+  function setTlsMode(secure: boolean) {
+    setForm((current) => ({ ...current, secure, port: secure ? 465 : 587 }))
+  }
+
   return (
-    <div className="content-area">
-      <div className="section-header">
-        <div>
-          <h2 className="section-title">SMTP Servers</h2>
-          <p className="section-description">Configure your email sending servers</p>
-        </div>
-        <Button onClick={openCreate}>
-          <Plus className="mr-2 size-4" />
-          Add Server
-        </Button>
-      </div>
+    <Page>
+      <PageHeader
+        title="Settings"
+        tabs={<SettingsNav />}
+        actions={
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button>
+                <Plus className="size-4" />
+                Add
+                <ChevronDown className="size-3.5 opacity-70" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuItem onClick={openCreateSmtp}>
+                <Server className="size-4" />
+                SMTP server
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => openResend()}>
+                <KeyRound className="size-4" />
+                Resend
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        }
+      />
 
       {loading ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-12">
-            <CardTitle className="mb-2 text-base">Loading SMTP servers...</CardTitle>
-            <CardDescription>Please wait while configurations are loaded from local storage</CardDescription>
-          </CardContent>
-        </Card>
+        <p className="inline-hint">Loading connections…</p>
       ) : configs.length === 0 ? (
-        <Card>
-          <CardContent className="empty-state">
-            <div className="empty-state-icon">
-              <Server className="size-7" />
+        <PageEmpty
+          title="No delivery connections"
+          description="Add an SMTP server, or set up Resend, before you send."
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button onClick={openCreateSmtp}>
+                <Server className="size-4" />
+                SMTP server
+              </Button>
+              <Button variant="outline" onClick={() => openResend()}>
+                <KeyRound className="size-4" />
+                Resend
+              </Button>
             </div>
-            <CardTitle className="empty-state-title">No SMTP servers configured</CardTitle>
-            <CardDescription className="empty-state-description">
-              Add your first SMTP server to start sending emails
-            </CardDescription>
-            <Button onClick={openCreate}>
-              <Plus className="mr-2 size-4" />
-              Add Server
-            </Button>
-          </CardContent>
-        </Card>
+          }
+        />
       ) : (
-        <Card>
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Host</TableHead>
-                  <TableHead>Port</TableHead>
-                  <TableHead>Security</TableHead>
-                  <TableHead>Username</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {configs.map((config) => (
-                  <TableRow key={config.id}>
-                    <TableCell className="font-medium">{config.name}</TableCell>
-                    <TableCell className="font-mono text-xs">{config.host}</TableCell>
-                    <TableCell>{config.port}</TableCell>
-                    <TableCell>
-                      {config.secure ? (
-                        <Badge variant="default" className="bg-success text-success-foreground">
-                          <ShieldCheck className="mr-1 size-3" />
-                          TLS
-                        </Badge>
-                      ) : (
-                        <Badge variant="secondary">STARTTLS</Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">{config.username}</TableCell>
-                    <TableCell className="text-right">
-                      <TooltipProvider>
-                        <div className="flex items-center justify-end gap-1">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Edit SMTP config"
-                                onClick={() => openEdit(config)}
-                              >
-                                <Pencil className="size-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Edit SMTP config</TooltipContent>
-                          </Tooltip>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Duplicate SMTP config"
-                                onClick={() => void handleDuplicate(config)}
-                              >
-                                <Copy className="size-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Duplicate SMTP config</TooltipContent>
-                          </Tooltip>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Delete SMTP config"
-                                onClick={() => handleDelete(config.id!)}
-                              >
-                                <Trash2 className="size-4 text-destructive" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Delete SMTP config</TooltipContent>
-                          </Tooltip>
-                        </div>
-                      </TooltipProvider>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
+        <PageList>
+          <PageListHeader>
+            <span className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1">Name</span>
+            <span className="hidden w-[11rem] shrink-0 sm:block">Provider</span>
+            <span className="hidden w-[9rem] shrink-0 sm:block">Status</span>
+            <span className="size-9 shrink-0" />
+          </PageListHeader>
+          {configs.map((config) => {
+            const resend = isResendConfig(config)
+            return (
+              <PageRow key={config.id}>
+                {resend ? (
+                  <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                ) : (
+                  <Server className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                )}
+                <button
+                  type="button"
+                  className="list-row-button"
+                  aria-label={`Edit ${config.name}`}
+                  onClick={() => openEdit(config)}
+                >
+                  <span className="block truncate text-sm font-medium">{config.name}</span>
+                  <span className="block truncate text-sm text-muted-foreground sm:hidden">
+                    {resend ? "Resend" : `${config.host}:${config.port}`}
+                    {" · "}
+                    {resend
+                      ? resendConnected
+                        ? "Connected"
+                        : config.password
+                          ? "Ready"
+                          : "Needs key"
+                      : config.secure
+                        ? "TLS"
+                        : "STARTTLS"}
+                  </span>
+                </button>
+                <span className="hidden w-[11rem] shrink-0 truncate text-sm text-muted-foreground sm:block">
+                  {resend ? "Resend" : (
+                    <span className="font-mono text-xs">
+                      {config.host}:{config.port}
+                    </span>
+                  )}
+                </span>
+                <span className="hidden w-[9rem] shrink-0 sm:block">
+                  {resend ? (
+                    <Badge variant="secondary">
+                      {resendConnected ? "Resend connected" : config.password ? "Ready" : "Needs key"}
+                    </Badge>
+                  ) : config.secure ? (
+                    <Badge className="bg-success text-success-foreground">
+                      <ShieldCheck className="mr-1 size-3" />
+                      TLS
+                    </Badge>
+                  ) : (
+                    <Badge variant="secondary">STARTTLS</Badge>
+                  )}
+                </span>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" aria-label={`Actions for ${config.name}`}>
+                      <MoreHorizontal className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => openEdit(config)}>
+                      <Pencil className="size-4" />
+                      Edit
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => void handleDuplicate(config)}>
+                      <Copy className="size-4" />
+                      Duplicate
+                    </DropdownMenuItem>
+                    {resend && resendConnected ? (
+                      <DropdownMenuItem onClick={handleDisconnectResend}>
+                        <Unplug className="size-4" />
+                        Disconnect
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onClick={() => void handleDelete(config.id!)}>
+                      <Trash2 className="size-4" />
+                      Delete
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </PageRow>
+            )
+          })}
+        </PageList>
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{editingId ? "Edit" : "New"} SMTP Server</DialogTitle>
-            <DialogDescription>
-              Enter your SMTP server credentials. Common ports: 587 (STARTTLS), 465 (TLS), 25 (unencrypted).
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-4 py-2">
-            <div className="grid gap-1">
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Connection</p>
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="smtp-name">Configuration Name *</Label>
-              <Input
-                id="smtp-name"
-                placeholder="e.g. Production Mail Server"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-              />
-            </div>
-            <div className="grid grid-cols-3 gap-4">
-              <div className="col-span-2 grid gap-2">
-                <Label htmlFor="smtp-host">Host *</Label>
-                <Input
-                  id="smtp-host"
-                  placeholder="smtp.example.com"
-                  value={form.host}
-                  onChange={(e) => setForm({ ...form, host: e.target.value })}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="smtp-port">Port</Label>
-                <Input
-                  id="smtp-port"
-                  type="number"
-                  value={form.port}
-                  onChange={(e) => setForm({ ...form, port: parseInt(e.target.value) || 587 })}
-                />
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <Switch
-                id="smtp-secure"
-                checked={form.secure}
-                onCheckedChange={(v) => setForm({ ...form, secure: v, port: v ? 465 : 587 })}
-              />
-              <Label htmlFor="smtp-secure">Use TLS (port 465)</Label>
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="smtp-user">Username *</Label>
-              <Input
-                id="smtp-user"
-                placeholder="user@example.com"
-                value={form.username}
-                onChange={(e) => setForm({ ...form, username: e.target.value })}
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="smtp-pass">Password</Label>
-              <Input
-                id="smtp-pass"
-                type="password"
-                placeholder="App password or SMTP password"
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-              />
-            </div>
-            <div className="rounded-lg border bg-muted/30 p-4">
-              <h4 className="mb-3 text-sm font-medium text-foreground">Performance Settings</h4>
-              <div className="grid grid-cols-2 gap-4">
+          {resendForm ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>{editingId ? "Edit Resend" : "Add Resend"}</DialogTitle>
+                <DialogDescription>
+                  Connect your Resend account, or paste an API key. The From address must use a domain verified in
+                  Resend.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-4 py-2">
                 <div className="grid gap-2">
-                  <Label htmlFor="smtp-connections">Connections</Label>
+                  <Label htmlFor="smtp-name">Name</Label>
                   <Input
-                    id="smtp-connections"
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={form.maxConnections}
-                    onChange={(e) => setForm({ ...form, maxConnections: Math.min(20, Math.max(1, parseInt(e.target.value) || 5)) })}
+                    id="smtp-name"
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    placeholder="Resend"
                   />
-                  <p className="text-xs text-muted-foreground">
-                    Parallel SMTP connections. Higher = faster. Most providers allow 5-10.
-                  </p>
                 </div>
+
+                {resendConnected ? (
+                  <div className="flex items-center justify-between gap-3 rounded-sm border bg-muted/30 px-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium">Account connected</p>
+                      <p className="text-xs text-muted-foreground">Ready to send without pasting a key.</p>
+                    </div>
+                    <Button type="button" variant="ghost" size="sm" onClick={handleDisconnectResend}>
+                      <Unplug className="size-3.5" />
+                      Disconnect
+                    </Button>
+                  </div>
+                ) : (
+                  <Button type="button" onClick={() => void handleConnectResend()} disabled={connectingResend}>
+                    {connectingResend ? "Redirecting…" : "Connect with Resend"}
+                  </Button>
+                )}
+
+                <div className="relative py-1 text-center text-xs text-muted-foreground">
+                  <span className="bg-background px-2">or paste an API key</span>
+                  <span className="absolute inset-x-0 top-1/2 -z-10 border-t" />
+                </div>
+
                 <div className="grid gap-2">
-                  <Label htmlFor="smtp-delay">Delay (ms)</Label>
+                  <Label htmlFor="smtp-pass">API key</Label>
                   <Input
-                    id="smtp-delay"
-                    type="number"
-                    min={0}
-                    max={10000}
-                    value={form.delayMs}
-                    onChange={(e) => setForm({ ...form, delayMs: parseInt(e.target.value) || 0 })}
+                    id="smtp-pass"
+                    type="password"
+                    placeholder={resendConnected ? "Optional override (re_…)" : "re_…"}
+                    value={form.password}
+                    onChange={(e) => setForm({ ...form, password: e.target.value })}
+                    autoComplete="off"
                   />
-                  <p className="text-xs text-muted-foreground">
-                    Stagger between email starts. Set 0 for max speed, increase if you hit rate limits.
-                  </p>
                 </div>
               </div>
-            </div>
-          </div>
+            </>
+          ) : (
+            <>
+              <DialogHeader>
+                <DialogTitle>{editingId ? "Edit SMTP server" : "Add SMTP server"}</DialogTitle>
+                <DialogDescription>Host, credentials, and how aggressive sending should be.</DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-4 py-2">
+                <div className="grid gap-2">
+                  <Label htmlFor="smtp-name">Name</Label>
+                  <Input
+                    id="smtp-name"
+                    placeholder="Production mail"
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_6.5rem]">
+                  <div className="grid gap-2">
+                    <Label htmlFor="smtp-host">Host</Label>
+                    <Input
+                      id="smtp-host"
+                      placeholder="smtp.example.com"
+                      value={form.host}
+                      onChange={(e) => setForm({ ...form, host: e.target.value })}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label htmlFor="smtp-port">Port</Label>
+                    <Input
+                      id="smtp-port"
+                      type="number"
+                      value={form.port}
+                      onChange={(e) => setForm({ ...form, port: parseInt(e.target.value) || 587 })}
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    className={cn(
+                      "rounded-sm border px-3 py-2 text-left text-sm transition-colors",
+                      !form.secure ? "border-foreground bg-muted/40" : "hover:bg-muted/30",
+                    )}
+                    onClick={() => setTlsMode(false)}
+                  >
+                    <span className="block font-medium">STARTTLS</span>
+                    <span className="text-xs text-muted-foreground">Port 587</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={cn(
+                      "rounded-sm border px-3 py-2 text-left text-sm transition-colors",
+                      form.secure ? "border-foreground bg-muted/40" : "hover:bg-muted/30",
+                    )}
+                    onClick={() => setTlsMode(true)}
+                  >
+                    <span className="block font-medium">TLS</span>
+                    <span className="text-xs text-muted-foreground">Port 465</span>
+                  </button>
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="smtp-user">Username</Label>
+                  <Input
+                    id="smtp-user"
+                    placeholder="user@example.com"
+                    value={form.username}
+                    onChange={(e) => setForm({ ...form, username: e.target.value })}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="smtp-pass">Password</Label>
+                  <Input
+                    id="smtp-pass"
+                    type="password"
+                    placeholder="App password or SMTP password"
+                    value={form.password}
+                    onChange={(e) => setForm({ ...form, password: e.target.value })}
+                    autoComplete="off"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  className="w-fit text-left text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  onClick={() => setShowAdvanced((open) => !open)}
+                >
+                  {showAdvanced ? "Hide sending rate" : "Sending rate options"}
+                </button>
+                {showAdvanced && (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-2">
+                      <Label htmlFor="smtp-connections">Connections</Label>
+                      <Input
+                        id="smtp-connections"
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={form.maxConnections}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            maxConnections: Math.min(20, Math.max(1, parseInt(e.target.value) || 5)),
+                          })
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground">Parallel SMTP connections (usually 2–10).</p>
+                    </div>
+                    <div className="grid gap-2">
+                      <Label htmlFor="smtp-delay">Delay (ms)</Label>
+                      <Input
+                        id="smtp-delay"
+                        type="number"
+                        min={0}
+                        max={10000}
+                        value={form.delayMs}
+                        onChange={(e) => setForm({ ...form, delayMs: parseInt(e.target.value) || 0 })}
+                      />
+                      <p className="text-xs text-muted-foreground">Pause between starts if you hit rate limits.</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>
               Cancel
             </Button>
-            <Button variant="outline" onClick={handleTest} disabled={testing || !form.host}>
-              {testing ? "Testing..." : "Test Connection"}
+            <Button variant="outline" onClick={() => void handleTest()} disabled={testing}>
+              {testing ? "Testing…" : "Test"}
             </Button>
-            <Button onClick={handleSave}>{editingId ? "Update" : "Create"}</Button>
+            <Button onClick={() => void handleSave()}>{editingId ? "Save" : "Add"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -382,22 +591,22 @@ export function SmtpConfigSection() {
       <AlertDialog open={pendingDeleteId !== null} onOpenChange={(open) => !open && setPendingDeleteId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete SMTP server?</AlertDialogTitle>
+            <AlertDialogTitle>Delete this connection?</AlertDialogTitle>
             <AlertDialogDescription>
-              This configuration will be permanently removed. Senders that use this SMTP server must be reassigned first.
+              Senders that use it must be reassigned first. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={confirmDelete}
+              onClick={() => void confirmDelete()}
             >
-              Delete server
+              Delete
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </Page>
   )
 }

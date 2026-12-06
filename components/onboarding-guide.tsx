@@ -4,9 +4,8 @@ import { useEffect, useState, useSyncExternalStore } from "react"
 import Link from "next/link"
 import { liveQuery } from "dexie"
 import { db } from "@/lib/db"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
-import { CheckCircle2, Circle, X } from "lucide-react"
+import { Check, Mail, PenLine, Send, Server, Users, X, type LucideIcon } from "lucide-react"
+import { cn } from "@/lib/utils"
 
 const STORAGE_KEY = "bismuth-onboarding-dismissed"
 const VISIBILITY_EVENT = "bismuth-onboarding-visibility"
@@ -51,7 +50,7 @@ async function loadSetupProgress(): Promise<SetupProgress> {
   }
 }
 
-export function OnboardingGuide() {
+export function OnboardingGuide({ onNavigate }: { onNavigate?: () => void }) {
   const dismissed = useSyncExternalStore(subscribeVisibility, getDismissed, () => true)
   const [progress, setProgress] = useState<SetupProgress | null>(null)
   const [forced, setForced] = useState(false)
@@ -72,61 +71,68 @@ export function OnboardingGuide() {
 
   if (dismissed || !progress) return null
 
-  const steps = [
-    { key: "smtp", done: progress.smtp, href: "/smtp", label: "Add an SMTP server" },
-    { key: "sender", done: progress.sender, href: "/senders", label: "Create a sender profile" },
-    { key: "list", done: progress.list, href: "/lists", label: "Add a list with contacts" },
-    { key: "campaign", done: progress.campaign, href: "/campaigns/new", label: "Compose a campaign" },
-    { key: "send", done: progress.send, href: "/campaigns", label: "Send your first campaign" },
-  ] as const
+  const steps: Array<{
+    key: string
+    done: boolean
+    href: string
+    label: string
+    icon: LucideIcon
+  }> = [
+    { key: "smtp", done: progress.smtp, href: "/smtp", label: "Add an SMTP server", icon: Server },
+    { key: "sender", done: progress.sender, href: "/senders", label: "Create a sender profile", icon: Mail },
+    { key: "list", done: progress.list, href: "/lists", label: "Add a list with contacts", icon: Users },
+    { key: "campaign", done: progress.campaign, href: "/campaigns/new", label: "Write a message", icon: PenLine },
+    { key: "send", done: progress.send, href: "/campaigns", label: "Send your first message", icon: Send },
+  ]
 
-  const allDone = steps.every((step) => step.done)
+  const doneCount = steps.filter((step) => step.done).length
+  const allDone = doneCount === steps.length
   if (allDone && !forced) return null
+  const currentIndex = steps.findIndex((step) => !step.done)
+
+  function dismiss() {
+    window.localStorage.setItem(STORAGE_KEY, "1")
+    window.dispatchEvent(new Event(VISIBILITY_EVENT))
+  }
 
   return (
-    <Card className="mb-4">
-      <CardContent className="flex flex-col gap-3 p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-sm font-medium">{allDone ? "Setup complete" : "Get started"}</p>
-            <p className="text-xs text-muted-foreground">
-              {allDone
-                ? "All setup steps are done. Dismiss this guide anytime — it stays in this browser."
-                : "Everything stays in this browser. Complete these steps to send your first campaign."}
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Dismiss setup guide"
-            onClick={() => {
-              window.localStorage.setItem(STORAGE_KEY, "1")
-              window.dispatchEvent(new Event(VISIBILITY_EVENT))
-            }}
-          >
-            <X className="size-4" />
-          </Button>
-        </div>
-        <ol className="grid gap-2 sm:grid-cols-2">
-          {steps.map((step) => (
+    <section className="border-t px-3 py-3" aria-label={allDone ? "Setup complete" : "Get started"}>
+      <div className="mb-1 flex items-center gap-2 px-2">
+        <p className="text-xs font-medium">{allDone ? "Setup complete" : "Get started"}</p>
+        <p className="text-[11px] text-muted-foreground">
+          {doneCount}/{steps.length}
+        </p>
+        <button
+          type="button"
+          aria-label="Dismiss setup guide"
+          onClick={dismiss}
+          className="ml-auto text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+      <ol className="flex flex-col">
+        {steps.map((step, index) => {
+          const current = index === currentIndex
+          const Icon = step.icon
+          return (
             <li key={step.key}>
               <Link
                 href={step.href}
-                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
-              >
-                {step.done ? (
-                  <CheckCircle2 className="size-4 text-success" />
-                ) : (
-                  <Circle className="size-4 text-muted-foreground" />
+                aria-current={current ? "step" : undefined}
+                onClick={onNavigate}
+                className={cn(
+                  "flex items-center gap-2 px-2 py-1.5 text-[13px]",
+                  current ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
-                <span className={step.done ? "text-muted-foreground line-through" : "text-foreground"}>
-                  {step.label}
-                </span>
+              >
+                {step.done ? <Check className="size-3.5 shrink-0" /> : <Icon className="size-3.5 shrink-0" />}
+                <span className="truncate">{step.label}</span>
               </Link>
             </li>
-          ))}
-        </ol>
-      </CardContent>
-    </Card>
+          )
+        })}
+      </ol>
+    </section>
   )
 }

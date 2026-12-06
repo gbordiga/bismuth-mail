@@ -1,12 +1,12 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
+import Link from "next/link"
 import { db, type Sender, type SmtpConfig } from "@/lib/db"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card"
 import {
   Dialog,
   DialogContent,
@@ -16,8 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,7 +27,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Plus, Pencil, Trash2, Mail, Copy } from "lucide-react"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { Plus, Pencil, Trash2, Mail, Copy, Server, MoreHorizontal, SlidersHorizontal } from "lucide-react"
+import { Page, PageEmpty, PageHeader, PageList, PageListHeader, PageRow } from "@/components/page-layout"
+import { SettingsNav } from "@/components/settings-nav"
 import { toast } from "sonner"
 import { RichTextEditor } from "@/components/rich-text-editor"
 import { isValidEmail, normalizeEmail } from "@/lib/email"
@@ -88,24 +96,29 @@ export function SenderSection() {
   }
 
   async function handleSave() {
-    if (!form.name || !form.email || !form.smtpConfigId || !form.unsubscribeEmail) {
-      toast.error("Please fill in name, email, unsubscribe email, and select an SMTP server")
+    if (!form.name.trim() || !form.email.trim() || !form.smtpConfigId) {
+      toast.error("Name, email, and a delivery connection are required")
       return
     }
-    if (!isValidEmail(form.email) || !isValidEmail(form.unsubscribeEmail)) {
-      toast.error("Sender email and unsubscribe email must be valid")
+    if (!isValidEmail(form.email)) {
+      toast.error("Sender email is not valid")
       return
     }
-    if (form.replyTo && !isValidEmail(form.replyTo)) {
+    if (form.replyTo.trim() && !isValidEmail(form.replyTo)) {
       toast.error("Reply-to email is not valid")
+      return
+    }
+    if (form.unsubscribeEmail.trim() && !isValidEmail(form.unsubscribeEmail)) {
+      toast.error("Unsubscribe email is not valid")
       return
     }
     const payload = {
       ...form,
+      name: form.name.trim(),
       email: normalizeEmail(form.email),
-      unsubscribeEmail: normalizeEmail(form.unsubscribeEmail),
-      replyTo: form.replyTo ? normalizeEmail(form.replyTo) : "",
-      postalAddress: form.postalAddress ?? "",
+      unsubscribeEmail: form.unsubscribeEmail.trim() ? normalizeEmail(form.unsubscribeEmail) : "",
+      replyTo: form.replyTo.trim() ? normalizeEmail(form.replyTo) : "",
+      postalAddress: form.postalAddress.trim(),
     }
     if (editingId) {
       await db.senders.update(editingId, payload)
@@ -153,229 +166,234 @@ export function SenderSection() {
   }
 
   return (
-    <div className="content-area">
-      <div className="section-header">
-        <div>
-          <h2 className="section-title">Senders</h2>
-          <p className="section-description">Create sender identities with custom signatures</p>
-        </div>
-        <Button onClick={openCreate} disabled={smtpConfigs.length === 0}>
-          <Plus className="mr-2 size-4" />
-          Add Sender
-        </Button>
-      </div>
+    <Page>
+      <PageHeader
+        title="Settings"
+        tabs={<SettingsNav />}
+        actions={
+          <Button onClick={openCreate} disabled={smtpConfigs.length === 0}>
+            <Plus className="size-4" />
+            Add Sender
+          </Button>
+        }
+      />
 
-      {smtpConfigs.length === 0 && (
-        <Card>
-          <CardContent className="py-6">
-            <p className="text-center text-sm text-muted-foreground">
-              Configure at least one SMTP server before creating senders.
-            </p>
-          </CardContent>
-        </Card>
-      )}
-
-      {senders.length === 0 && smtpConfigs.length > 0 ? (
-        <Card>
-          <CardContent className="empty-state">
-            <div className="empty-state-icon">
-              <Mail className="size-7" />
-            </div>
-            <CardTitle className="empty-state-title">No senders configured</CardTitle>
-            <CardDescription className="empty-state-description">
-              Add a sender identity with name, email, and signature
-            </CardDescription>
+      {smtpConfigs.length === 0 ? (
+        <PageEmpty
+          title="No delivery connection yet"
+          description="Configure an SMTP server or connect Resend before creating senders."
+          action={
+            <Button asChild variant="outline">
+              <Link href="/smtp">
+                <Server className="size-4" />
+                Open Servers
+              </Link>
+            </Button>
+          }
+        />
+      ) : senders.length === 0 ? (
+        <PageEmpty
+          title="No senders yet"
+          description="Add a From identity with name, email, and signature."
+          action={
             <Button onClick={openCreate}>
-              <Plus className="mr-2 size-4" />
+              <Plus className="size-4" />
               Add Sender
             </Button>
-          </CardContent>
-        </Card>
+          }
+        />
       ) : (
-        senders.length > 0 && (
-          <Card>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Email</TableHead>
-                    <TableHead>Reply-To</TableHead>
-                    <TableHead>SMTP Server</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {senders.map((sender) => (
-                    <TableRow key={sender.id}>
-                      <TableCell className="font-medium">{sender.name}</TableCell>
-                      <TableCell className="font-mono text-xs">{sender.email}</TableCell>
-                      <TableCell className="font-mono text-xs">{sender.replyTo || "Same"}</TableCell>
-                      <TableCell>{getSmtpName(sender.smtpConfigId)}</TableCell>
-                      <TableCell className="text-right">
-                        <TooltipProvider>
-                          <div className="flex items-center justify-end gap-1">
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Edit sender"
-                                  onClick={() => openEdit(sender)}
-                                >
-                                  <Pencil className="size-4" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>Edit sender</TooltipContent>
-                            </Tooltip>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Duplicate sender"
-                                  onClick={() => void handleDuplicate(sender)}
-                                >
-                                  <Copy className="size-4" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>Duplicate sender</TooltipContent>
-                            </Tooltip>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Delete sender"
-                                  onClick={() => handleDelete(sender.id!)}
-                                >
-                                  <Trash2 className="size-4 text-destructive" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>Delete sender</TooltipContent>
-                            </Tooltip>
-                          </div>
-                        </TooltipProvider>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        )
+        <PageList>
+          <PageListHeader>
+            <span className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1">Name</span>
+            <span className="hidden w-[14rem] shrink-0 sm:block">Email</span>
+            <span className="hidden w-[10rem] shrink-0 sm:block">Delivery</span>
+            <span className="size-9 shrink-0" />
+          </PageListHeader>
+          {senders.map((sender) => {
+            const delivery = getSmtpName(sender.smtpConfigId)
+            return (
+              <PageRow key={sender.id}>
+                <Mail className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <button
+                  type="button"
+                  className="list-row-button"
+                  aria-label={`Edit ${sender.name}`}
+                  onClick={() => openEdit(sender)}
+                >
+                  <span className="block truncate text-sm font-medium">{sender.name}</span>
+                  <span className="block truncate text-sm text-muted-foreground sm:hidden">
+                    {sender.email}
+                    {" · "}
+                    {delivery}
+                  </span>
+                </button>
+                <span className="hidden w-[14rem] shrink-0 truncate font-mono text-xs text-muted-foreground sm:block">
+                  {sender.email}
+                </span>
+                <span className="hidden w-[10rem] shrink-0 truncate text-sm text-muted-foreground sm:block">
+                  {delivery}
+                </span>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" aria-label={`Actions for ${sender.name}`}>
+                      <MoreHorizontal className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => openEdit(sender)}>
+                      <Pencil className="size-4" />
+                      Edit
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => void handleDuplicate(sender)}>
+                      <Copy className="size-4" />
+                      Duplicate
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onClick={() => void handleDelete(sender.id!)}>
+                      <Trash2 className="size-4" />
+                      Delete
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </PageRow>
+            )
+          })}
+        </PageList>
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden sm:max-w-2xl">
-          <DialogHeader className="shrink-0">
-            <DialogTitle>{editingId ? "Edit" : "New"} Sender</DialogTitle>
-            <DialogDescription>Configure the sender identity that recipients will see</DialogDescription>
+        <DialogContent className="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+          <DialogHeader className="shrink-0 space-y-1 border-b px-5 py-4 text-left">
+            <DialogTitle className="font-display text-xl tracking-[-0.02em]">
+              {editingId ? "Edit sender" : "New sender"}
+            </DialogTitle>
+            <DialogDescription>The From identity recipients see when you send.</DialogDescription>
           </DialogHeader>
-          <div className="grid min-h-0 gap-4 overflow-y-auto py-2">
-            <div className="grid gap-1">
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Identity</p>
-            </div>
-            <div className="rounded-lg border bg-muted/20 p-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="sender-name">Sender Name *</Label>
-                  <Input
-                    id="sender-name"
-                    placeholder="e.g. John from Company"
-                    value={form.name}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="sender-email">Sender Email *</Label>
-                  <Input
-                    id="sender-email"
-                    type="email"
-                    placeholder="john@company.com"
-                    value={form.email}
-                    onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  />
-                </div>
+
+          <div className="grid min-h-0 gap-4 overflow-y-auto px-5 py-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-1.5 sm:col-span-1">
+                <Label htmlFor="sender-name">Name</Label>
+                <Input
+                  id="sender-name"
+                  placeholder="Ada from Bismuth"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  autoFocus={!editingId}
+                />
               </div>
-              <div className="mt-4 grid grid-cols-2 gap-4">
-                <div className="grid gap-2">
-                  <Label htmlFor="sender-reply">Reply-To (optional)</Label>
+              <div className="grid gap-1.5 sm:col-span-1">
+                <Label htmlFor="sender-email">Email</Label>
+                <Input
+                  id="sender-email"
+                  type="email"
+                  placeholder="ada@company.com"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-1.5">
+              <Label htmlFor="sender-smtp">Delivery</Label>
+              <Select
+                value={form.smtpConfigId ? String(form.smtpConfigId) : undefined}
+                onValueChange={(v) => setForm({ ...form, smtpConfigId: parseInt(v) })}
+              >
+                <SelectTrigger id="sender-smtp" className="w-full">
+                  <SelectValue placeholder="Choose a connection" />
+                </SelectTrigger>
+                <SelectContent>
+                  {smtpConfigs.map((c) => (
+                    <SelectItem key={c.id} value={String(c.id)}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid gap-1.5">
+              <Label>Signature</Label>
+              <RichTextEditor
+                value={form.signature}
+                onChange={(html) => setForm({ ...form, signature: html })}
+                placeholder="Optional signature under each message…"
+                minHeight="100px"
+                maxHeight="180px"
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="shrink-0 gap-2 border-t bg-muted/20 px-5 py-3 sm:justify-between">
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="ghost" size="sm" className="mr-auto">
+                  <SlidersHorizontal className="size-4" />
+                  Options
+                  {(form.replyTo.trim() || form.unsubscribeEmail.trim() || form.postalAddress.trim()) && (
+                    <span className="size-1.5 rounded-full bg-primary" aria-hidden />
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-80 space-y-3 p-4"
+                onOpenAutoFocus={(event) => {
+                  event.preventDefault()
+                  document.getElementById("sender-reply")?.focus()
+                }}
+              >
+                <div className="grid gap-1.5">
+                  <Label htmlFor="sender-reply" className="text-sm font-normal text-muted-foreground">
+                    Reply-To
+                  </Label>
                   <Input
                     id="sender-reply"
                     type="email"
-                    placeholder="support@company.com"
+                    placeholder="Defaults to From email"
                     value={form.replyTo}
                     onChange={(e) => setForm({ ...form, replyTo: e.target.value })}
+                    className="h-9"
                   />
                 </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="sender-unsub">Unsubscribe Email *</Label>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="sender-unsub" className="text-sm font-normal text-muted-foreground">
+                    Unsubscribe email
+                  </Label>
                   <Input
                     id="sender-unsub"
                     type="email"
-                    placeholder="unsubscribe@company.com"
+                    placeholder="Defaults to From email"
                     value={form.unsubscribeEmail}
                     onChange={(e) => setForm({ ...form, unsubscribeEmail: e.target.value })}
+                    className="h-9"
                   />
-                  <p className="text-xs text-muted-foreground">
-                    Recipients will be prompted to send an email here to unsubscribe.
-                  </p>
+                  <p className="text-xs text-muted-foreground">Used for the mailto unsubscribe link in the footer.</p>
                 </div>
-              </div>
-              <div className="mt-4 grid gap-2">
-                <Label htmlFor="sender-postal">Postal address</Label>
-                <Textarea
-                  id="sender-postal"
-                  rows={2}
-                  placeholder="Company name, street, city, postal code"
-                  value={form.postalAddress}
-                  onChange={(e) => setForm({ ...form, postalAddress: e.target.value })}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Shown with the unsubscribe link. Campaigns can still be sent when this is empty.
-                </p>
-              </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="sender-postal" className="text-sm font-normal text-muted-foreground">
+                    Postal address
+                  </Label>
+                  <Textarea
+                    id="sender-postal"
+                    rows={2}
+                    placeholder="Company, street, city"
+                    value={form.postalAddress}
+                    onChange={(e) => setForm({ ...form, postalAddress: e.target.value })}
+                    className="min-h-[4rem] resize-none"
+                  />
+                </div>
+              </PopoverContent>
+            </Popover>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" onClick={() => setDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button onClick={() => void handleSave()}>{editingId ? "Save" : "Add"}</Button>
             </div>
-            <div className="grid gap-1">
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Configuration</p>
-            </div>
-            <div className="rounded-lg border bg-muted/20 p-4">
-              <div className="grid gap-2">
-                <Label htmlFor="sender-smtp">SMTP Server *</Label>
-                <Select
-                  value={String(form.smtpConfigId)}
-                  onValueChange={(v) => setForm({ ...form, smtpConfigId: parseInt(v) })}
-                >
-                  <SelectTrigger id="sender-smtp" className="w-full">
-                    <SelectValue placeholder="Select server" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {smtpConfigs.map((c) => (
-                      <SelectItem key={c.id} value={String(c.id)}>
-                        {c.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="mt-4 grid gap-2">
-                <Label>Signature</Label>
-                <RichTextEditor
-                  value={form.signature}
-                  onChange={(html) => setForm({ ...form, signature: html })}
-                  placeholder="Write your signature..."
-                  minHeight="120px"
-                  maxHeight="220px"
-                />
-              </div>
-            </div>
-          </div>
-          <DialogFooter className="shrink-0">
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleSave}>{editingId ? "Update" : "Create"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -399,6 +417,6 @@ export function SenderSection() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </Page>
   )
 }

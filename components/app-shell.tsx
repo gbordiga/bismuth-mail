@@ -5,38 +5,32 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useTheme } from "next-themes"
 import { cn } from "@/lib/utils"
-import { Mail, Server, Users, FileEdit, Menu, X, DatabaseBackup, Sun, Moon, Loader2, LifeBuoy } from "lucide-react"
+import { Users, Mail, Menu, X, Settings, Sun, Moon, Loader2, LifeBuoy } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useChangelog } from "@/hooks/use-changelog"
 import { useSending } from "@/lib/sending-context"
 import { ChangelogModal } from "@/components/changelog-modal"
+import { BackupClosePrompt } from "@/components/backup-close-prompt"
+import { BismuthMark } from "@/components/bismuth-mark"
 import { OnboardingGuide, reopenOnboarding } from "@/components/onboarding-guide"
+import { SidebarBackupButton } from "@/components/sidebar-backup-button"
 
 const navItems = [
-  { id: "smtp", label: "SMTP Config", href: "/smtp", icon: Server },
-  { id: "senders", label: "Senders", href: "/senders", icon: Mail },
-  { id: "lists", label: "Email Lists", href: "/lists", icon: Users },
-  { id: "campaigns", label: "Campaigns", href: "/campaigns", icon: FileEdit },
-  { id: "backup", label: "Backup", href: "/backup", icon: DatabaseBackup },
+  { id: "campaigns", label: "Mail", href: "/campaigns", icon: Mail },
+  { id: "lists", label: "Lists", href: "/lists", icon: Users },
+  { id: "settings", label: "Settings", href: "/smtp", icon: Settings },
 ] as const
 
-export type NavSection = (typeof navItems)[number]["id"]
-type NavGroup = {
-  label: string
-  items: ReadonlyArray<(typeof navItems)[number]>
-}
+const settingsHrefs = ["/smtp", "/senders", "/backup"]
 
-const navGroups: NavGroup[] = [
-  { label: "Setup", items: [navItems[0], navItems[1]] },
-  { label: "Content", items: [navItems[2], navItems[3]] },
-  { label: "System", items: [navItems[4]] },
-]
+export type NavSection = (typeof navItems)[number]["id"]
 
 function getActiveSection(pathname: string): NavSection {
+  if (settingsHrefs.some((href) => pathname === href || pathname.startsWith(`${href}/`))) return "settings"
   const item = navItems.find((entry) => pathname === entry.href || pathname.startsWith(`${entry.href}/`))
-  return item?.id ?? "smtp"
+  return item?.id ?? "campaigns"
 }
 
 interface AppShellProps {
@@ -70,15 +64,13 @@ export function AppShell({ children }: AppShellProps) {
       {/* Sidebar */}
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r bg-card transition-transform duration-200 lg:static lg:translate-x-0",
+          "cabinet fixed inset-y-0 left-0 z-50 flex w-56 flex-col border-r transition-transform duration-200 lg:static lg:translate-x-0",
           mobileOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        <div className="flex h-14 items-center gap-3 border-b px-5">
-          <div className="flex size-8 items-center justify-center rounded-lg bg-primary">
-            <Mail className="size-4 text-primary-foreground" />
-          </div>
-          <span className="text-base font-semibold text-foreground">Bismuth Mail</span>
+        <div className="flex items-center gap-3 border-b px-4 py-4">
+          <BismuthMark className="text-sidebar-foreground" />
+          <span className="font-display text-[1.35rem] leading-none tracking-[-0.03em]">Bismuth</span>
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -96,45 +88,40 @@ export function AppShell({ children }: AppShellProps) {
             </Tooltip>
           </TooltipProvider>
         </div>
-        <nav className="min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto p-3">
-          {navGroups.map((group) => (
-            <div key={group.label} className="space-y-1.5">
-              <p className="px-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground/80">{group.label}</p>
-              <ul className="flex flex-col gap-1">
-                {group.items.map((item) => {
-                  const Icon = item.icon
-                  const isActive = activeSection === item.id
-                  return (
-                    <li key={item.id}>
-                      <Link
-                        href={item.href}
-                        aria-current={isActive ? "page" : undefined}
-                        onClick={() => setMobileOpen(false)}
-                        className={cn(
-                          "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                          isActive
-                            ? "bg-primary/10 text-primary"
-                            : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                        )}
-                      >
-                        <Icon className="size-4 shrink-0" />
-                        {item.label}
-                        {item.id === "campaigns" && sending && (
-                          <span className="ml-auto size-2 shrink-0 animate-pulse rounded-full bg-primary" />
-                        )}
-                      </Link>
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          ))}
+        <nav className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3">
+          <ul className="flex flex-col gap-0.5">
+            {navItems.map((item) => {
+              const Icon = item.icon
+              const isActive = activeSection === item.id
+              return (
+                <li key={item.id}>
+                  <Link
+                    href={item.href}
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => setMobileOpen(false)}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 border-l-2 px-3 py-1.5 text-sm transition-colors",
+                      isActive
+                        ? "border-film-rose font-medium text-foreground"
+                        : "border-transparent text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" />
+                    {item.label}
+                    {item.id === "campaigns" && sending && (
+                      <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-foreground" />
+                    )}
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
 
           {sending && (
             <Link
-              href={activeNewsletterId != null ? `/campaigns/${activeNewsletterId}/send` : "/campaigns"}
+              href={activeNewsletterId != null ? `/campaigns/${activeNewsletterId}/compose` : "/campaigns"}
               onClick={() => setMobileOpen(false)}
-              className="mt-3 w-full rounded-lg border bg-muted/30 p-3 text-left transition-colors hover:bg-muted/50"
+              className="mt-3 block w-full border p-3 text-left hover:bg-muted/50"
             >
               <div className="flex items-center gap-2 text-xs mb-1.5">
                 <Loader2 className="size-3 animate-spin text-primary" />
@@ -148,6 +135,7 @@ export function AppShell({ children }: AppShellProps) {
               {(phase === "sending" || phase === "finishing") && (
                 <>
                   <Progress value={progressPct} className="h-1.5 mb-1" />
+                  <p className="mb-1 text-[11px] text-muted-foreground">Keep this tab open</p>
                   <div className="text-[11px] text-muted-foreground">
                     {sendProgress.sent} / {sendProgress.total} sent
                     {sendProgress.failed > 0 && (
@@ -164,17 +152,17 @@ export function AppShell({ children }: AppShellProps) {
             </Link>
           )}
         </nav>
-        <div className="border-t bg-muted/20 p-4">
+        <OnboardingGuide onNavigate={() => setMobileOpen(false)} />
+        <div className="border-t p-3">
+          <div className="mb-2">
+            <SidebarBackupButton />
+          </div>
           <div className="flex items-center justify-between gap-2">
             <button
               onClick={() => setChangelogOpen(true)}
-              className="text-left transition-opacity hover:opacity-80"
+              className="rounded-sm px-2 text-left text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
             >
-              <p className="text-xs font-medium text-foreground/90">Local-first storage</p>
-              <p className="text-[11px] text-muted-foreground">Data is stored in IndexedDB on this device</p>
-              <p className="mt-0.5 text-[10px] text-muted-foreground/70 transition-colors hover:text-primary">
-                v{latestVersion} · View changelog
-              </p>
+              v{latestVersion}
             </button>
             <TooltipProvider>
               <Tooltip>
@@ -196,12 +184,12 @@ export function AppShell({ children }: AppShellProps) {
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="size-8"
+                    className="relative size-8"
                     onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
                     aria-label="Toggle theme"
                   >
-                    <Sun className="size-4 rotate-0 scale-100 transition-transform dark:-rotate-90 dark:scale-0" />
-                    <Moon className="absolute size-4 rotate-90 scale-0 transition-transform dark:rotate-0 dark:scale-100" />
+                    <Sun className="size-4 dark:invisible" />
+                    <Moon className="pointer-events-none absolute top-1/2 left-1/2 size-4 -translate-x-1/2 -translate-y-1/2 invisible dark:visible" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>Toggle theme</TooltipContent>
@@ -213,27 +201,26 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Main Content */}
       <div className="flex flex-1 flex-col overflow-hidden">
-        <header className="flex h-14 items-center gap-3 border-b bg-card px-4 lg:px-6">
+        <header className="cabinet flex h-14 items-center gap-3 border-b px-4 lg:hidden">
           <Button
             variant="ghost"
             size="icon"
-            className="lg:hidden"
             onClick={() => setMobileOpen(true)}
             aria-label="Open sidebar"
           >
             <Menu className="size-5" />
           </Button>
-          <h1 className="text-lg font-semibold text-foreground">
+          <h1 className="font-display text-lg leading-none tracking-[-0.03em]">
             {navItems.find((n) => n.id === activeSection)?.label}
           </h1>
         </header>
-        <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4 lg:p-6">
-          <OnboardingGuide />
-          {children}
+        <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-6 lg:px-8 lg:py-8">
+          <div className="mx-auto w-full max-w-4xl">{children}</div>
         </main>
       </div>
 
       {/* Changelog Modal */}
+      <BackupClosePrompt />
       <ChangelogModal
         open={changelogOpen}
         onOpenChange={setChangelogOpen}

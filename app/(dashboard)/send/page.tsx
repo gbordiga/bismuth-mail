@@ -11,11 +11,11 @@ export default function SendRedirectPage() {
 
   useEffect(() => {
     if (sending && activeNewsletterId != null) {
-      router.replace(campaignPhasePath(activeNewsletterId, "send"))
+      router.replace(campaignPhasePath(activeNewsletterId, "compose"))
       return
     }
     router.replace(campaignListPath())
   }, [sending, activeNewsletterId, router])
 
-  return <p className="text-sm text-muted-foreground">Opening campaigns…</p>
+  return <p className="text-sm text-muted-foreground">Opening mail…</p>
 }

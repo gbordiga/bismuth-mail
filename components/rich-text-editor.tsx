@@ -1,7 +1,6 @@
 "use client"
 
 import { useState, useEffect, useRef, type ReactNode } from "react"
-import DOMPurify from "isomorphic-dompurify"
 import { isEmptyEditorHtml, sanitizeEditorHtml as purifyEditorHtml } from "@/lib/email-builder"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -9,8 +8,26 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import {
+  EDITOR_FONTS,
+  emailFontFamily,
+  editorFontById,
+  matchEditorFont,
+  type EditorFont,
+} from "@/lib/editor-fonts"
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   Bold,
   Italic,
   Underline,
@@ -19,96 +36,12 @@ import {
   List as ListIcon,
   Pilcrow,
   RemoveFormatting,
-  Code,
   FileCode2,
   Eye,
+  ChevronDown,
+  Type,
+  Check,
 } from "lucide-react"
-
-function escapeHtml(input: string): string {
-  return input
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;")
-}
-
-export function markdownToHtml(markdown: string): string {
-  let html = escapeHtml(markdown)
-
-  html = html.replace(/\r\n/g, "\n")
-
-  html = html.replace(/^### (.+)$/gm, "<h3>$1</h3>")
-  html = html.replace(/^## (.+)$/gm, "<h2>$1</h2>")
-  html = html.replace(/^# (.+)$/gm, "<h1>$1</h1>")
-
-  html = html.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-  html = html.replace(/__(.+?)__/g, "<strong>$1</strong>")
-  html = html.replace(/(^|[^\*])\*(?!\*)(.+?)\*(?!\*)/g, "$1<em>$2</em>")
-  html = html.replace(/(^|[^_])_(.+?)_/g, "$1<em>$2</em>")
-  html = html.replace(/~~(.+?)~~/g, "<s>$1</s>")
-  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>')
-
-  const lines = html.split("\n")
-  const output: string[] = []
-  let inList = false
-
-  for (const line of lines) {
-    const listMatch = line.match(/^\s*[-*]\s+(.+)$/)
-    if (listMatch) {
-      if (!inList) {
-        output.push("<ul>")
-        inList = true
-      }
-      output.push(`<li>${listMatch[1]}</li>`)
-      continue
-    }
-    if (inList) {
-      output.push("</ul>")
-      inList = false
-    }
-    if (!line.trim()) {
-      output.push("")
-      continue
-    }
-    if (/^<h[1-3]>.*<\/h[1-3]>$/.test(line) || /^<ul>$/.test(line) || /^<\/ul>$/.test(line)) {
-      output.push(line)
-    } else {
-      output.push(`<p>${line}</p>`)
-    }
-  }
-  if (inList) output.push("</ul>")
-
-  return output.join("\n").replace(/\n{3,}/g, "\n\n")
-}
-
-export function htmlToMarkdown(html: string): string {
-  let md = html.replace(/\r\n/g, "\n")
-
-  md = md.replace(/<(strong|b)>([\s\S]*?)<\/(strong|b)>/gi, "**$2**")
-  md = md.replace(/<(em|i)>([\s\S]*?)<\/(em|i)>/gi, "*$2*")
-  md = md.replace(/<(s|del|strike)>([\s\S]*?)<\/(s|del|strike)>/gi, "~~$2~~")
-  md = md.replace(/<u>([\s\S]*?)<\/u>/gi, "$1")
-  md = md.replace(/<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, "[$2]($1)")
-
-  md = md.replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "# $1\n")
-  md = md.replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "## $1\n")
-  md = md.replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, "### $1\n")
-  md = md.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "- $1\n")
-  md = md.replace(/<br\s*\/?>/gi, "\n")
-  md = md.replace(/<\/(p|div)>/gi, "\n")
-  md = md.replace(/<\/(ul|ol)>/gi, "\n")
-
-  md = DOMPurify.sanitize(md, {
-    ALLOWED_TAGS: [],
-    ALLOWED_ATTR: [],
-    KEEP_CONTENT: true,
-  })
-    .replace(/&nbsp;/gi, " ")
-    .replace(/\u00a0/g, " ")
-
-  return md.replace(/\n{3,}/g, "\n\n").trim()
-}
 
 function sanitizeLinkHref(rawUrl: string): string | null {
   const trimmed = rawUrl.trim()
@@ -167,6 +100,8 @@ export function RichTextEditor({
   minHeight = "160px",
   maxHeight,
   toolbarEnd,
+  toolbarExtra,
+  variant = "field",
 }: {
   value: string
   onChange: (html: string) => void
@@ -174,21 +109,23 @@ export function RichTextEditor({
   minHeight?: string
   maxHeight?: string
   toolbarEnd?: ReactNode
+  toolbarExtra?: ReactNode
+  variant?: "field" | "letter"
 }) {
   const constrainHeight = Boolean(maxHeight)
   const editableRef = useRef<HTMLDivElement>(null)
   const savedSelectionRef = useRef<Range | null>(null)
-  const [mode, setMode] = useState<"visual" | "source" | "html">("visual")
-  const [mdSource, setMdSource] = useState(() => htmlToMarkdown(value))
+  const [mode, setMode] = useState<"visual" | "html">("visual")
   const [htmlSource, setHtmlSource] = useState(value)
   const [hasLocalDraft, setHasLocalDraft] = useState(false)
 
   const [linkDialogOpen, setLinkDialogOpen] = useState(false)
   const [linkUrl, setLinkUrl] = useState("https://")
   const [linkText, setLinkText] = useState("")
+  const [activeFontId, setActiveFontId] = useState<string>("default")
 
   const displayValue = isEmptyEditorHtml(value) ? "" : value
-  const currentMdSource = hasLocalDraft ? mdSource : htmlToMarkdown(displayValue)
+  const activeFont = editorFontById(activeFontId)
   const currentHtmlSource = hasLocalDraft ? htmlSource : displayValue
   const showPlaceholder = mode === "visual" && isEmptyEditorHtml(hasLocalDraft ? htmlSource : value)
 
@@ -224,12 +161,44 @@ export function RichTextEditor({
     emitChange()
   }
 
+  function syncActiveFontFromSelection() {
+    try {
+      const face = document.queryCommandValue("fontName")
+      const matched = matchEditorFont(face)
+      setActiveFontId(matched?.id ?? "default")
+    } catch {
+      setActiveFontId("default")
+    }
+  }
+
+  function applyFont(font: EditorFont) {
+    restoreSelection()
+    editableRef.current?.focus()
+    const stack = emailFontFamily(font)
+    const sel = window.getSelection()
+    if (sel && sel.rangeCount > 0 && !sel.getRangeAt(0).collapsed) {
+      const range = sel.getRangeAt(0)
+      const span = document.createElement("span")
+      span.style.fontFamily = stack
+      span.appendChild(range.extractContents())
+      range.insertNode(span)
+      range.selectNodeContents(span)
+      sel.removeAllRanges()
+      sel.addRange(range)
+    } else {
+      const primary = font.google ?? stack.split(",")[0]?.replace(/['"]/g, "").trim() ?? font.label
+      document.execCommand("fontName", false, primary)
+    }
+    setActiveFontId(font.id)
+    saveSelection()
+    emitChange()
+  }
+
   function emitChange() {
     const rawHtml = editableRef.current?.innerHTML || ""
     const html = isEmptyEditorHtml(rawHtml) ? "" : sanitizeEditorHtml(rawHtml)
     if (html === value && !hasLocalDraft) return
     onChange(html)
-    setMdSource(htmlToMarkdown(html))
     setHtmlSource(html)
     setHasLocalDraft(false)
   }
@@ -293,55 +262,25 @@ export function RichTextEditor({
     }
   }
 
-  function switchToSource() {
-    const currentHtml =
-      mode === "visual"
-        ? editableRef.current?.innerHTML || value
-        : mode === "html"
-          ? currentHtmlSource
-          : markdownToHtml(currentMdSource)
-    setMdSource(htmlToMarkdown(currentHtml))
-    setHtmlSource(currentHtml)
-    setHasLocalDraft(true)
-    setMode("source")
-  }
-
   function switchToVisual() {
-    const rawHtml = mode === "html" ? currentHtmlSource : markdownToHtml(currentMdSource)
+    const rawHtml = mode === "html" ? currentHtmlSource : editableRef.current?.innerHTML || value
     const html = isEmptyEditorHtml(rawHtml) ? "" : sanitizeEditorHtml(rawHtml)
     onChange(html)
     setHtmlSource(html)
-    setMdSource(htmlToMarkdown(html))
     setHasLocalDraft(false)
     setMode("visual")
   }
 
   function switchToHtml() {
-    const currentHtml =
-      mode === "visual"
-        ? editableRef.current?.innerHTML || value
-        : mode === "source"
-          ? markdownToHtml(currentMdSource)
-          : currentHtmlSource
+    const currentHtml = mode === "visual" ? editableRef.current?.innerHTML || value : currentHtmlSource
     setHtmlSource(currentHtml)
-    setMdSource(htmlToMarkdown(currentHtml))
     setHasLocalDraft(true)
     setMode("html")
-  }
-
-  function handleSourceChange(nextMd: string) {
-    setMdSource(nextMd)
-    const converted = markdownToHtml(nextMd)
-    const html = isEmptyEditorHtml(converted) ? "" : sanitizeEditorHtml(converted)
-    setHtmlSource(html)
-    setHasLocalDraft(true)
-    onChange(html)
   }
 
   function handleHtmlChange(nextHtml: string) {
     const safeHtml = isEmptyEditorHtml(nextHtml) ? "" : sanitizeEditorHtml(nextHtml)
     setHtmlSource(nextHtml)
-    setMdSource(htmlToMarkdown(safeHtml))
     setHasLocalDraft(true)
     onChange(safeHtml)
   }
@@ -349,12 +288,78 @@ export function RichTextEditor({
   const tb = "h-7 w-7 p-0"
   const sep = <div className="mx-0.5 h-5 w-px bg-border" />
 
+  const letterToolbar = variant === "letter"
+
   return (
     <div className="grid gap-2">
-      <div className="flex flex-wrap items-center gap-1">
-        {mode === "visual" && (
-          <div className="flex flex-wrap items-center gap-0.5 rounded-md border bg-muted/30 p-0.5">
-            <TooltipProvider delayDuration={300}>
+      <div
+        className={cn(
+          "flex items-center gap-0.5",
+          letterToolbar && "overflow-x-auto border-b px-6 py-1.5",
+          !letterToolbar && "flex-wrap",
+          variant === "field" && "rounded-md border bg-muted/30 p-0.5",
+        )}
+      >
+        <TooltipProvider delayDuration={300}>
+          {mode === "visual" && (
+            <>
+              <DropdownMenu
+                onOpenChange={(open) => {
+                  if (open) {
+                    saveSelection()
+                    syncActiveFontFromSelection()
+                  }
+                }}
+              >
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 gap-1 px-1.5 text-xs font-normal"
+                        aria-label="Font"
+                        onMouseDown={(e) => e.preventDefault()}
+                      >
+                        <Type className="size-3.5 shrink-0" />
+                        <span className="max-w-[5.5rem] truncate" style={{ fontFamily: activeFont.family }}>
+                          {activeFont.label}
+                        </span>
+                        <ChevronDown className="size-3 opacity-60" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent>Font</TooltipContent>
+                </Tooltip>
+                <DropdownMenuContent align="start" className="w-52">
+                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                    Modern free fonts
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {EDITOR_FONTS.map((font) => (
+                    <DropdownMenuItem
+                      key={font.id}
+                      className="gap-2"
+                      onSelect={(event) => {
+                        event.preventDefault()
+                        applyFont(font)
+                      }}
+                    >
+                      <Check
+                        className={cn("size-3.5 shrink-0", activeFontId === font.id ? "opacity-100" : "opacity-0")}
+                      />
+                      <span className="min-w-0 flex-1 truncate" style={{ fontFamily: font.family }}>
+                        {font.label}
+                      </span>
+                      <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{font.kind}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              {sep}
+
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -472,6 +477,63 @@ export function RichTextEditor({
                     type="button"
                     variant="ghost"
                     size="sm"
+                    className={tb}
+                    aria-label="Align left"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("justifyLeft")
+                    }}
+                  >
+                    <AlignLeft className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Align left</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Align center"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("justifyCenter")
+                    }}
+                  >
+                    <AlignCenter className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Align center</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Align right"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("justifyRight")
+                    }}
+                  >
+                    <AlignRight className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Align right</TooltipContent>
+              </Tooltip>
+
+              {sep}
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
                     className="h-7 px-1.5 text-xs font-bold"
                     onMouseDown={(e) => {
                       e.preventDefault()
@@ -556,60 +618,53 @@ export function RichTextEditor({
                 </TooltipTrigger>
                 <TooltipContent>Clear formatting</TooltipContent>
               </Tooltip>
-            </TooltipProvider>
-          </div>
-        )}
-        <div className="min-w-0 flex-1" />
-        <TooltipProvider delayDuration={300}>
-          <div className="flex shrink-0 items-center gap-0.5 rounded-md border bg-muted/30 p-0.5">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={mode === "visual" ? "secondary" : "ghost"}
-                  className="h-7 w-7 p-0"
-                  aria-label="Visual mode"
-                  onClick={switchToVisual}
-                >
-                  <Eye className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Visual mode</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={mode === "source" ? "secondary" : "ghost"}
-                  className="h-7 w-7 p-0"
-                  aria-label="Markdown mode"
-                  onClick={switchToSource}
-                >
-                  <Code className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Markdown mode</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={mode === "html" ? "secondary" : "ghost"}
-                  className="h-7 w-7 p-0"
-                  aria-label="Raw HTML mode"
-                  onClick={switchToHtml}
-                >
-                  <FileCode2 className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Raw HTML mode</TooltipContent>
-            </Tooltip>
-          </div>
+
+              {sep}
+            </>
+          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="sm"
+                variant={mode === "visual" ? "secondary" : "ghost"}
+                className="h-7 w-7 p-0"
+                aria-label="Visual mode"
+                onClick={switchToVisual}
+              >
+                <Eye className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Visual mode</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="sm"
+                variant={mode === "html" ? "secondary" : "ghost"}
+                className="h-7 w-7 p-0"
+                aria-label="Raw HTML mode"
+                onClick={switchToHtml}
+              >
+                <FileCode2 className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Raw HTML mode</TooltipContent>
+          </Tooltip>
+          {toolbarEnd ? (
+            <>
+              {sep}
+              {toolbarEnd}
+            </>
+          ) : null}
+          {toolbarExtra ? (
+            <>
+              {sep}
+              {toolbarExtra}
+            </>
+          ) : null}
         </TooltipProvider>
-        {toolbarEnd}
       </div>
 
       {mode === "visual" ? (
@@ -619,7 +674,9 @@ export function RichTextEditor({
             contentEditable
             suppressContentEditableWarning
             className={cn(
-              "rounded-md border bg-card p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_ul]:ml-4 [&_ul]:list-disc [&_ol]:ml-4 [&_ol]:list-decimal [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:mb-2 [&_h3]:text-lg [&_h3]:font-semibold [&_h3]:mb-1 [&_a]:text-blue-600 [&_a]:underline [&_p]:mb-1 [&_img]:max-w-full [&_img]:h-auto [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1",
+              "letter-editor bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&_ul]:ml-4 [&_ul]:list-disc [&_ol]:ml-4 [&_ol]:list-decimal [&_h1]:text-[2rem] [&_h2]:text-2xl [&_h3]:text-lg [&_a]:text-blue-600 [&_a]:underline [&_img]:max-w-full [&_img]:h-auto [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-neutral-200 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_td]:border [&_td]:border-neutral-200 [&_td]:px-2 [&_td]:py-1",
+              variant === "letter" && "px-6 py-8",
+              variant === "field" && "rounded-md border px-3 py-2.5 text-sm",
               constrainHeight ? "overflow-y-auto" : "overflow-visible",
             )}
             aria-label="Email body editor"
@@ -630,29 +687,28 @@ export function RichTextEditor({
               emitChange()
             }}
             onKeyDown={handleKeyDown}
-            onMouseUp={saveSelection}
-            onKeyUp={saveSelection}
+            onMouseUp={() => {
+              saveSelection()
+              syncActiveFontFromSelection()
+            }}
+            onKeyUp={() => {
+              saveSelection()
+              syncActiveFontFromSelection()
+            }}
           />
           {showPlaceholder && (
             <div
-              className="pointer-events-none absolute inset-0 overflow-hidden p-3 text-sm text-muted-foreground"
+              className={cn(
+                "pointer-events-none absolute inset-0 overflow-hidden text-neutral-500",
+                variant === "letter" && "px-6 py-8 text-base",
+                variant === "field" && "px-3 py-2.5 text-sm",
+              )}
               aria-hidden="true"
             >
               {placeholder}
             </div>
           )}
         </div>
-      ) : mode === "source" ? (
-        <Textarea
-          className={cn(
-            "max-h-none bg-card font-mono text-xs dark:bg-card",
-            constrainHeight ? "field-sizing-fixed resize-none overflow-y-auto" : "field-sizing-content resize-y",
-          )}
-          style={{ minHeight, maxHeight, height: constrainHeight ? maxHeight : undefined }}
-          value={currentMdSource}
-          onChange={(e) => handleSourceChange(e.target.value)}
-          placeholder={"# Heading\n\nWrite **bold**, *italic*, and [links](https://...) in markdown."}
-        />
       ) : (
         <Textarea
           className={cn(

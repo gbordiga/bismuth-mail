@@ -1,4 +1,25 @@
 versions:
+  - version: 0.7.0
+    date: 2026-12-06
+    changes:
+      - type: added
+        items:
+          - Resend as a delivery connection (OAuth connect or API key) alongside SMTP
+          - PWA install support with app icons and a service worker
+          - Save backup from the sidebar
+          - Text alignment controls (left, center, right) in the compose toolbar
+          - Shared page list layout for lists, mail, servers, and senders
+      - type: changed
+        items:
+          - Compose focuses the message; Delivery lives under logs and toasts, with a redesigned send confirm dialog
+          - Sender dialog keeps name, email, delivery, and signature up front; reply-to, unsubscribe, and postal address sit under Options
+          - Minimal single-color hopper mark for the brand and favicon
+          - Dependencies updated (Next 16.5, React 19.3, Vitest 5); TypeScript stays on 5.9 and ESLint on 9 for peer compatibility
+      - type: removed
+        items:
+          - Dynamic segments (UI, IndexedDB table, and campaign filtering); schema is now v9
+          - Postal-address warning on send when the sender address is empty
+
   - version: 0.6.1
     date: 2026-12-05
     changes:

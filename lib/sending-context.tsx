@@ -13,6 +13,7 @@ import {
   summarizeSendLogs,
 } from "@/lib/send-engine"
 import { formatBatchRequestError, serializeUnknownError } from "@/lib/send-error"
+import { ensureResendAccessToken } from "@/lib/resend-auth"
 import { toast } from "sonner"
 
 export interface SendProgress {
@@ -28,6 +29,8 @@ export interface SendSpeed {
 }
 
 export type SendPhase = "idle" | "preparing" | "checking-smtp" | "sending" | "finishing"
+
+const DELIVERY_TOAST_ID = "mail-delivery"
 
 interface SendingContextValue {
   sending: boolean
@@ -61,6 +64,7 @@ export function SendingProvider({ children }: { children: ReactNode }) {
     if (!sending) return
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault()
+      e.returnValue = ""
     }
     window.addEventListener("beforeunload", handler)
     return () => window.removeEventListener("beforeunload", handler)
@@ -69,7 +73,7 @@ export function SendingProvider({ children }: { children: ReactNode }) {
   const abortSend = useCallback(() => {
     abortRef.current = true
     abortControllerRef.current?.abort()
-    toast.info("Aborting...")
+    toast.loading("Stopping…", { id: DELIVERY_TOAST_ID })
   }, [])
 
   const startSend = useCallback(async (newsletterId: number, options?: { retryFailedOnly?: boolean }) => {
@@ -84,10 +88,11 @@ export function SendingProvider({ children }: { children: ReactNode }) {
     setSendProgress({ total: 0, sent: 0, failed: 0 })
     setSendSpeed({ elapsed: 0, perSecond: 0, etaSeconds: 0 })
     abortRef.current = false
+    toast.loading("Preparing delivery…", { id: DELIVERY_TOAST_ID })
 
     const newsletter = await db.newsletters.get(newsletterId)
     if (!newsletter) {
-      toast.error("Campaign not found")
+      toast.error("Message not found", { id: DELIVERY_TOAST_ID })
       setSending(false)
       setPhase("idle")
       setActiveNewsletterId(null)
@@ -98,16 +103,48 @@ export function SendingProvider({ children }: { children: ReactNode }) {
     const smtpConfig = sender?.smtpConfigId ? await db.smtpConfigs.get(sender.smtpConfigId) : null
 
     if (!sender || !smtpConfig) {
-      toast.error("No sender or SMTP config found for this campaign")
+      toast.error("No sender or SMTP server found for this message", { id: DELIVERY_TOAST_ID })
       setSending(false)
       setPhase("idle")
       setActiveNewsletterId(null)
       return
     }
 
-    // Pre-check SMTP connectivity before starting
+    const resendHost = smtpConfig.host === "smtp.resend.com"
+    const resendToken = resendHost ? (await ensureResendAccessToken()) || smtpConfig.password.trim() : ""
+    const useResendApi = resendHost
+
     setPhase("checking-smtp")
-    try {
+    toast.loading("Checking the server…", { id: DELIVERY_TOAST_ID })
+    if (resendHost && !resendToken) {
+      toast.error("Connect Resend or paste an API key", { id: DELIVERY_TOAST_ID })
+      setSending(false)
+      setPhase("idle")
+      setActiveNewsletterId(null)
+      return
+    }
+    if (resendHost) {
+      try {
+        const testRes = await fetch("/api/resend/test", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${resendToken}` },
+        })
+        const testData = await testRes.json()
+        if (!testData.success) {
+          toast.error(testData.message || "Resend connection failed", { id: DELIVERY_TOAST_ID })
+          setSending(false)
+          setPhase("idle")
+          setActiveNewsletterId(null)
+          return
+        }
+      } catch {
+        toast.error("Could not reach Resend", { id: DELIVERY_TOAST_ID })
+        setSending(false)
+        setPhase("idle")
+        setActiveNewsletterId(null)
+        return
+      }
+    } else try {
       const testController = new AbortController()
       abortControllerRef.current = testController
       const testRes = await fetch("/api/smtp/test", {
@@ -125,7 +162,9 @@ export function SendingProvider({ children }: { children: ReactNode }) {
       const testData = await testRes.json()
       if (!testData.success) {
         const message = testData.message ?? testData.error ?? "Unknown SMTP error"
-        toast.error(`SMTP connection failed: ${message}. Fix your SMTP config before sending.`)
+        toast.error(`SMTP connection failed: ${message}. Fix your SMTP config before sending.`, {
+          id: DELIVERY_TOAST_ID,
+        })
         setSending(false)
         setPhase("idle")
         setActiveNewsletterId(null)
@@ -136,10 +175,10 @@ export function SendingProvider({ children }: { children: ReactNode }) {
         setSending(false)
         setPhase("idle")
         setActiveNewsletterId(null)
-        toast.info("Send aborted.")
+        toast.info("Send stopped.", { id: DELIVERY_TOAST_ID })
         return
       }
-      toast.error(`SMTP connection check failed: ${String(err)}`)
+      toast.error(`SMTP connection check failed: ${String(err)}`, { id: DELIVERY_TOAST_ID })
       setSending(false)
       setPhase("idle")
       setActiveNewsletterId(null)
@@ -154,12 +193,13 @@ export function SendingProvider({ children }: { children: ReactNode }) {
     }
 
     setPhase("sending")
+    toast.loading("Sending…", { id: DELIVERY_TOAST_ID })
 
     const blocks = parseCampaignBlocks(newsletter.htmlContent)
-    const allContacts = await resolveCampaignRecipients(newsletter.listIds, newsletter.segmentId ?? null)
+    const allContacts = await resolveCampaignRecipients(newsletter.listIds)
 
     if (allContacts.length === 0) {
-      toast.error("No active recipients found in the selected lists")
+      toast.error("No active recipients found in the selected lists", { id: DELIVERY_TOAST_ID })
       setSending(false)
       setPhase("idle")
       setActiveNewsletterId(null)
@@ -192,18 +232,22 @@ export function SendingProvider({ children }: { children: ReactNode }) {
       if (remainingCount > 0) {
         toast.info(
           options?.retryFailedOnly
-            ? `No failed recipients to retry. ${remainingCount} remaining have not been sent yet.`
-            : `No recipients left to send in this run. ${remainingCount} remaining.`,
+            ? `Nothing to retry. ${remainingCount} still waiting.`
+            : `Nothing left in this run. ${remainingCount} still waiting.`,
+          { id: DELIVERY_TOAST_ID },
         )
       } else {
-        toast.success(failedCount > 0 ? "No remaining failed recipients to retry." : "All emails were already sent.")
+        toast.success(
+          failedCount > 0 ? "No failed deliveries left to retry." : "Already delivered to everyone.",
+          { id: DELIVERY_TOAST_ID },
+        )
       }
       return
     }
 
     const delayMs = smtpConfig.delayMs ?? 0
     const maxConnections = smtpConfig.maxConnections ?? 5
-    const batchSize = computeMaxBatchSize(maxConnections, delayMs)
+    const batchSize = useResendApi ? 100 : computeMaxBatchSize(maxConnections, delayMs)
     const unsubEmail = sender.unsubscribeEmail || sender.email
 
     sendStartTimeRef.current = Date.now()
@@ -232,17 +276,27 @@ export function SendingProvider({ children }: { children: ReactNode }) {
         const batchController = new AbortController()
         abortControllerRef.current = batchController
 
-        const res = await fetch("/api/smtp/send-batch", {
+        const resendToken = useResendApi
+          ? (await ensureResendAccessToken()) || smtpConfig.password.trim()
+          : ""
+        const res = await fetch(useResendApi ? "/api/resend/send-batch" : "/api/smtp/send-batch", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(resendToken ? { Authorization: `Bearer ${resendToken}` } : {}),
+          },
           signal: batchController.signal,
           body: JSON.stringify({
-            smtp: {
-              host: smtpConfig.host,
-              port: smtpConfig.port,
-              secure: smtpConfig.secure,
-              auth: { user: smtpConfig.username, pass: smtpConfig.password },
-            },
+            ...(useResendApi
+              ? {}
+              : {
+                  smtp: {
+                    host: smtpConfig.host,
+                    port: smtpConfig.port,
+                    secure: smtpConfig.secure,
+                    auth: { user: smtpConfig.username, pass: smtpConfig.password },
+                  },
+                }),
             from: { name: sender.name, email: sender.email },
             replyTo: sender.replyTo || sender.email,
             subjectTemplate: newsletter.subject,
@@ -353,6 +407,12 @@ export function SendingProvider({ children }: { children: ReactNode }) {
       ;({ sent: sentCount, failed: failedCount } = summarizeSendLogs([...logMap.values()]))
       setSendProgress({ total: allContacts.length, sent: sentCount, failed: failedCount })
       updateSpeed(sentCount, failedCount, allContacts.length)
+      toast.loading(
+        failedCount > 0
+          ? `Sending… ${sentCount} of ${allContacts.length} · ${failedCount} failed`
+          : `Sending… ${sentCount} of ${allContacts.length}`,
+        { id: DELIVERY_TOAST_ID },
+      )
     }
 
     setPhase("finishing")
@@ -365,7 +425,16 @@ export function SendingProvider({ children }: { children: ReactNode }) {
       setPhase("idle")
       setActiveNewsletterId(null)
       toast.info(
-        `Campaign paused. ${sentCount} delivered, ${failedCount} failed, ${remainingCount} remaining. You can resume later.`,
+        `Paused. ${sentCount} delivered, ${failedCount} failed, ${remainingCount} remaining.`,
+        {
+          id: DELIVERY_TOAST_ID,
+          action: {
+            label: "View log",
+            onClick: () => {
+              window.location.assign(`/campaigns/${newsletterId}/logs`)
+            },
+          },
+        },
       )
     } else {
       const status = resolveCompletedCampaignStatus(failedCount, remainingCount)
@@ -376,18 +445,24 @@ export function SendingProvider({ children }: { children: ReactNode }) {
       setSending(false)
       setPhase("idle")
       setActiveNewsletterId(null)
+      const viewLog = {
+        label: "View log",
+        onClick: () => {
+          window.location.assign(`/campaigns/${newsletterId}/logs`)
+        },
+      }
       if (remainingCount > 0) {
         toast.info(
-          options?.retryFailedOnly
-            ? `Retry finished. ${sentCount} delivered, ${failedCount} failed, ${remainingCount} remaining.`
-            : `Send finished. ${sentCount} delivered, ${failedCount} failed, ${remainingCount} remaining.`,
+          `Delivery paused with work left. ${sentCount} delivered, ${failedCount} failed, ${remainingCount} remaining.`,
+          { id: DELIVERY_TOAST_ID, action: viewLog },
         )
+      } else if (failedCount > 0) {
+        toast.error(`Delivery finished with errors. ${sentCount} delivered, ${failedCount} failed.`, {
+          id: DELIVERY_TOAST_ID,
+          action: viewLog,
+        })
       } else {
-        toast.success(
-          failedCount > 0
-            ? `Campaign finished with errors. ${sentCount} delivered, ${failedCount} failed.`
-            : `Campaign sent! ${sentCount} delivered.`,
-        )
+        toast.success(`Delivered to ${sentCount}.`, { id: DELIVERY_TOAST_ID })
       }
     }
   }, [sending])

@@ -20,14 +20,12 @@ describe("normalizeBackup", () => {
 
     expect(backup?.payload.suppressedEmails).toEqual([])
     expect(backup?.payload.contactTags).toEqual([])
-    expect(backup?.payload.segments).toEqual([])
     expect(backup?.payload.templates).toEqual([])
     expect(backup?.appVersion).toBe("0.2.11")
   })
 
-  it("keeps contact tags, segments, and templates when a v2 backup includes them", () => {
+  it("keeps contact tags and templates when a v2 backup includes them", () => {
     const contactTags = [{ email: "a@b.c", tag: "vip" }]
-    const segments = [{ name: "VIPs", listIds: [], tags: ["vip"], tagMatch: "any", subscription: "subscribed" }]
     const templates = [{ name: "Welcome", subject: "Hi", preheader: "", htmlContent: "[]" }]
     const backup = normalizeBackup({
       version: 2,
@@ -43,14 +41,14 @@ describe("normalizeBackup", () => {
         sendLogs: [],
         suppressedEmails: [],
         contactTags,
-        segments,
+        segments: [{ name: "ignored" }],
         templates,
       },
     })
 
     expect(backup?.payload.contactTags).toEqual(contactTags)
-    expect(backup?.payload.segments).toEqual(segments)
     expect(backup?.payload.templates).toEqual(templates)
+    expect(backup?.payload).not.toHaveProperty("segments")
   })
 
   it("defaults audience tables that are not arrays", () => {
@@ -65,13 +63,11 @@ describe("normalizeBackup", () => {
         newsletters: [],
         sendLogs: [],
         contactTags: null,
-        segments: {},
         templates: "nope",
       },
     })
 
     expect(backup?.payload.contactTags).toEqual([])
-    expect(backup?.payload.segments).toEqual([])
     expect(backup?.payload.templates).toEqual([])
     expect(backup?.payload.suppressedEmails).toEqual([])
   })
@@ -92,7 +88,6 @@ describe("normalizeBackup", () => {
     expect(backup?.appVersion).toBe("legacy-v1")
     expect(backup?.payload.suppressedEmails).toEqual([])
     expect(backup?.payload.contactTags).toEqual([])
-    expect(backup?.payload.segments).toEqual([])
     expect(backup?.payload.templates).toEqual([])
   })
 
@@ -119,7 +114,6 @@ describe("prepareRestorePayload", () => {
       ],
       suppressedEmails: [{ email: "Suppressed@Example.com", reason: "manual" }],
       contactTags: [],
-      segments: [],
       templates: [],
     })
 
@@ -138,7 +132,6 @@ describe("prepareRestorePayload", () => {
     expect(payload.suppressedEmails.map((row) => (row as { email: string }).email)).toEqual(["suppressed@example.com"])
     expect(payload.smtpConfigs[0]).toEqual(expect.objectContaining({ createdAt: expect.any(Date) }))
     expect(payload.contactTags).toEqual([])
-    expect(payload.segments).toEqual([])
     expect(payload.templates).toEqual([])
   })
 
@@ -162,18 +155,6 @@ describe("prepareRestorePayload", () => {
         { email: "", tag: "vip" },
         { email: "ada@example.com", tag: "  " },
       ],
-      segments: [
-        {
-          name: "VIPs",
-          listIds: [],
-          tags: ["vip"],
-          tagMatch: "all",
-          subscription: "subscribed",
-          fieldCondition: { name: "city", op: "equals", value: "Rome" },
-          createdAt: "2026-08-06T00:00:00.000Z",
-        },
-        { name: "Loose", fieldCondition: { name: "city", op: "gt", value: "1" } },
-      ],
       templates: [
         {
           name: "Welcome",
@@ -191,10 +172,11 @@ describe("prepareRestorePayload", () => {
       expect.objectContaining({ name: "Bea", postalAddress: "" }),
     ])
     expect(payload.newsletters).toEqual([
-      expect.objectContaining({ name: "One", preheader: "Peek", segmentId: 4, utmEnabled: true }),
-      expect.objectContaining({ name: "Two", preheader: "", segmentId: null, utmEnabled: false }),
-      expect.objectContaining({ name: "Three", preheader: "", segmentId: null, utmEnabled: false }),
+      expect.objectContaining({ name: "One", preheader: "Peek", utmEnabled: true }),
+      expect.objectContaining({ name: "Two", preheader: "", utmEnabled: false }),
+      expect.objectContaining({ name: "Three", preheader: "", utmEnabled: false }),
     ])
+    expect(payload.newsletters[0]).not.toHaveProperty("segmentId")
     expect(payload.contactTags).toEqual([
       expect.objectContaining({
         email: "ada@example.com",
@@ -203,27 +185,6 @@ describe("prepareRestorePayload", () => {
       }),
       expect.objectContaining({ email: "ada@example.com", tag: "VIP" }),
     ])
-    expect(payload.segments[0]).toEqual(
-      expect.objectContaining({
-        name: "VIPs",
-        listIds: [],
-        tags: ["vip"],
-        tagMatch: "all",
-        subscription: "subscribed",
-        fieldCondition: { name: "city", op: "equals", value: "Rome" },
-        createdAt: new Date("2026-08-06T00:00:00.000Z"),
-      }),
-    )
-    expect(payload.segments[1]).toEqual(
-      expect.objectContaining({
-        name: "Loose",
-        listIds: [],
-        tags: [],
-        tagMatch: "any",
-        subscription: "subscribed",
-      }),
-    )
-    expect(payload.segments[1]).not.toHaveProperty("fieldCondition")
     expect(payload.templates[0]).toEqual(
       expect.objectContaining({
         name: "Welcome",
@@ -232,7 +193,10 @@ describe("prepareRestorePayload", () => {
       }),
     )
     expect(payload.templates[1]).toEqual(
-      expect.objectContaining({ name: "Bare", subject: "Hi", preheader: "", htmlContent: "[]" }),
+      expect.objectContaining({
+        name: "Bare",
+        preheader: "",
+      }),
     )
   })
 })

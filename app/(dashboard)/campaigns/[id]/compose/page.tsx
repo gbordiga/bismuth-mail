@@ -18,7 +18,7 @@ export default function CampaignComposePage() {
   if (campaignId == null) return null
 
   return (
-    <CampaignWorkspace campaignId={campaignId} phase="compose">
+    <CampaignWorkspace campaignId={campaignId}>
       <CampaignCompose campaignId={campaignId} />
     </CampaignWorkspace>
   )

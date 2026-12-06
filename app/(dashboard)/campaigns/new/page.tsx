@@ -3,7 +3,7 @@ import { CampaignWorkspace } from "@/components/campaign-workspace"
 
 export default function NewCampaignPage() {
   return (
-    <CampaignWorkspace campaignId={null} phase="compose">
+    <CampaignWorkspace campaignId={null}>
       <CampaignCompose campaignId={null} />
     </CampaignWorkspace>
   )

@@ -2,24 +2,20 @@
 
 import { useParams, useRouter } from "next/navigation"
 import { useEffect } from "react"
-import { CampaignWorkspace } from "@/components/campaign-workspace"
-import { CampaignSend } from "@/components/send-campaign"
-import { campaignListPath, parseCampaignId } from "@/lib/operator"
+import { campaignListPath, campaignPhasePath, parseCampaignId } from "@/lib/operator"
 
-export default function CampaignSendPage() {
+export default function CampaignSendRedirectPage() {
   const params = useParams<{ id: string }>()
   const router = useRouter()
   const campaignId = parseCampaignId(String(params.id ?? ""))
 
   useEffect(() => {
-    if (campaignId == null) router.replace(campaignListPath())
+    if (campaignId == null) {
+      router.replace(campaignListPath())
+      return
+    }
+    router.replace(campaignPhasePath(campaignId, "compose"))
   }, [campaignId, router])
 
-  if (campaignId == null) return null
-
-  return (
-    <CampaignWorkspace campaignId={campaignId} phase="send">
-      <CampaignSend campaignId={campaignId} />
-    </CampaignWorkspace>
-  )
+  return <p className="text-sm text-muted-foreground">Opening message…</p>
 }

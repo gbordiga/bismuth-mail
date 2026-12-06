@@ -9,7 +9,6 @@ export interface BackupPayload {
   sendLogs: unknown[]
   suppressedEmails: unknown[]
   contactTags: unknown[]
-  segments: unknown[]
   templates: unknown[]
 }
 
@@ -44,7 +43,7 @@ export function normalizeBackup(input: unknown): BackupData | null {
   }
 
   if (input.version === 2 && isRecord(input.payload)) {
-    const payload = input.payload as Partial<BackupPayload>
+    const payload = input.payload as Partial<BackupPayload> & { segments?: unknown }
     if (hasCoreTables(payload)) {
       return {
         version: 2,
@@ -52,10 +51,14 @@ export function normalizeBackup(input: unknown): BackupData | null {
         appVersion: typeof input.appVersion === "string" ? input.appVersion : "unknown",
         dbSchemaVersion: typeof input.dbSchemaVersion === "number" ? input.dbSchemaVersion : 0,
         payload: {
-          ...payload,
+          smtpConfigs: payload.smtpConfigs,
+          senders: payload.senders,
+          emailLists: payload.emailLists,
+          contacts: payload.contacts,
+          newsletters: payload.newsletters,
+          sendLogs: payload.sendLogs,
           suppressedEmails: optionalRows(payload.suppressedEmails),
           contactTags: optionalRows(payload.contactTags),
-          segments: optionalRows(payload.segments),
           templates: optionalRows(payload.templates),
         },
       }
@@ -79,7 +82,6 @@ export function normalizeBackup(input: unknown): BackupData | null {
           sendLogs: input.sendLogs,
           suppressedEmails: [],
           contactTags: [],
-          segments: [],
           templates: [],
         },
       }
@@ -120,22 +122,14 @@ function reviveDates(records: Record<string, unknown>[], fields: string[]): Reco
   })
 }
 
-function isSegmentFieldCondition(value: unknown): value is { name: string; op: "equals" | "contains"; value: string } {
-  return (
-    isRecord(value) &&
-    typeof value.name === "string" &&
-    (value.op === "equals" || value.op === "contains") &&
-    typeof value.value === "string"
-  )
-}
-
 function withNewsletterDefaults(row: Record<string, unknown>): Record<string, unknown> {
-  return {
+  const next: Record<string, unknown> = {
     ...row,
     preheader: typeof row.preheader === "string" ? row.preheader : "",
-    segmentId: typeof row.segmentId === "number" ? row.segmentId : null,
     utmEnabled: typeof row.utmEnabled === "boolean" ? row.utmEnabled : false,
   }
+  delete next.segmentId
+  return next
 }
 
 function withSenderDefaults(row: Record<string, unknown>): Record<string, unknown> {
@@ -155,29 +149,6 @@ function normalizeContactTags(rows: unknown): Record<string, unknown>[] {
     if (!byKey.has(key)) byKey.set(key, { ...row, email, tag })
   }
   return reviveDates([...byKey.values()], ["createdAt"])
-}
-
-function normalizeSegments(rows: unknown): Record<string, unknown>[] {
-  const segments = asRecords(rows).map((row) => {
-    const next: Record<string, unknown> = {
-      ...row,
-      listIds: Array.isArray(row.listIds) ? row.listIds.filter((id) => typeof id === "number") : [],
-      tags: Array.isArray(row.tags) ? row.tags.filter((tag) => typeof tag === "string") : [],
-      tagMatch: row.tagMatch === "all" ? "all" : "any",
-      subscription: row.subscription === "any" ? "any" : "subscribed",
-    }
-    if (isSegmentFieldCondition(row.fieldCondition)) {
-      next.fieldCondition = {
-        name: row.fieldCondition.name,
-        op: row.fieldCondition.op,
-        value: row.fieldCondition.value,
-      }
-    } else {
-      delete next.fieldCondition
-    }
-    return next
-  })
-  return reviveDates(segments, ["createdAt"])
 }
 
 function normalizeTemplates(rows: unknown): Record<string, unknown>[] {
@@ -238,7 +209,6 @@ export function prepareRestorePayload(payload: BackupPayload): BackupPayload {
     sendLogs: reviveDates([...logsByKey.values()], ["sentAt"]),
     suppressedEmails: reviveDates([...suppressedByEmail.values()], ["createdAt"]),
     contactTags: normalizeContactTags(payload.contactTags),
-    segments: normalizeSegments(payload.segments),
     templates: normalizeTemplates(payload.templates),
   }
 }

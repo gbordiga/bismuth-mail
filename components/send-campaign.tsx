@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
+import { Page } from "@/components/page-layout"
 import {
-  AlertTriangle,
   CheckCircle2,
   Clock,
   Eye,
+  FileEdit,
   Loader2,
   Mail,
   Paperclip,
@@ -16,7 +17,6 @@ import {
   XCircle,
   Zap,
 } from "lucide-react"
-import { CampaignStatusBadge } from "@/components/campaign-status-badge"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
@@ -33,10 +33,11 @@ import { Label } from "@/components/ui/label"
 import { Progress } from "@/components/ui/progress"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { collectMailAttachments, listCampaignAttachments } from "@/lib/attachments"
-import { db, type Contact, type EmailList, type Newsletter, type Segment, type Sender, type SmtpConfig } from "@/lib/db"
+import { db, type Contact, type EmailList, type Newsletter, type Sender, type SmtpConfig } from "@/lib/db"
 import { isValidEmail } from "@/lib/email"
 import { replaceMergeFields } from "@/lib/merge-fields"
 import { campaignPhasePath, isSendReady } from "@/lib/operator"
+import { SendConfirmDialog } from "@/components/send-confirm-dialog"
 import {
   buildCampaignPreviewHtml,
   buildCampaignPreviewPreheader,
@@ -56,7 +57,6 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
   const [senders, setSenders] = useState<Sender[]>([])
   const [smtpConfigs, setSmtpConfigs] = useState<SmtpConfig[]>([])
   const [lists, setLists] = useState<EmailList[]>([])
-  const [segments, setSegments] = useState<Segment[]>([])
   const [sendLogs, setSendLogs] = useState<Awaited<ReturnType<typeof loadSendLogsByNewsletter>>>([])
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewHtml, setPreviewHtml] = useState("")
@@ -70,6 +70,7 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
   const [previewSubject, setPreviewSubject] = useState("")
   const [previewPreheader, setPreviewPreheader] = useState("")
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
+  const [abortConfirmOpen, setAbortConfirmOpen] = useState(false)
   const [loaded, setLoaded] = useState(false)
 
   const { sending, phase, activeNewsletterId, sendProgress, sendSpeed, startSend, abortSend } = useSending()
@@ -82,14 +83,12 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
       db.senders.toArray(),
       db.smtpConfigs.toArray(),
       db.emailLists.toArray(),
-      db.segments.toArray(),
-    ]).then(([campaign, nextSenders, nextSmtp, nextLists, nextSegments]) => {
+    ]).then(([campaign, nextSenders, nextSmtp, nextLists]) => {
       if (cancelled) return
       setNewsletter(campaign ?? null)
       setSenders(nextSenders)
       setSmtpConfigs(nextSmtp)
       setLists(nextLists)
-      setSegments(nextSegments)
       setLoaded(true)
     })
     return () => {
@@ -102,12 +101,11 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
   }, [campaignId, sendProgress])
 
   const listKey = newsletter?.listIds.join(",") ?? ""
-  const segmentKey = newsletter?.segmentId ?? ""
 
   useEffect(() => {
     if (!newsletter) return
     let cancelled = false
-    void resolveCampaignRecipients(newsletter.listIds, newsletter.segmentId ?? null).then((contacts) => {
+    void resolveCampaignRecipients(newsletter.listIds).then((contacts) => {
       if (cancelled) return
       setRecipientCount(contacts.length)
       setPreviewContacts(contacts)
@@ -116,7 +114,7 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
     return () => {
       cancelled = true
     }
-  }, [newsletter, listKey, segmentKey])
+  }, [newsletter, listKey])
 
   function renderPreview(contactEmail?: string) {
     if (!newsletter) return
@@ -150,7 +148,7 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
     const smtpConfig = sender ? smtpConfigs.find((item) => item.id === sender.smtpConfigId) : null
 
     if (!sender || !smtpConfig) {
-      toast.error("No sender or SMTP config found for this campaign")
+      toast.error("No sender or SMTP server found for this message")
       setSendingTest(false)
       return
     }
@@ -213,29 +211,37 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
 
   async function prepareConfirm() {
     if (!newsletter) return
-    setRecipientCount(await countCampaignRecipients(newsletter.listIds, newsletter.segmentId ?? null))
+    setRecipientCount(await countCampaignRecipients(newsletter.listIds))
     setConfirmOpen(true)
   }
 
   async function handleResetToDraft() {
     if (!newsletter?.id) return
-    await db.sendLogs.where("newsletterId").equals(newsletter.id).delete()
-    await db.newsletters.update(newsletter.id, { status: "draft" })
-    toast.info("Campaign reset to draft. All send logs cleared.")
-    setResetConfirmOpen(false)
-    router.push(campaignPhasePath(newsletter.id, "compose"))
+    try {
+      await db.sendLogs.where("newsletterId").equals(newsletter.id).delete()
+      await db.newsletters.update(newsletter.id, { status: "draft", sentAt: null })
+      setNewsletter({ ...newsletter, status: "draft", sentAt: null })
+      toast.success("Campaign reset to draft")
+      setResetConfirmOpen(false)
+      router.push(campaignPhasePath(newsletter.id, "compose"))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not move this message back to drafts")
+    }
   }
 
   if (!loaded) {
-    return <p className="text-sm text-muted-foreground">Loading campaign…</p>
+    return <p className="inline-hint">Loading message…</p>
   }
 
   if (!newsletter) {
     return (
       <Card className="compact-card">
         <CardContent className="empty-state">
+          <div className="empty-state-icon">
+            <FileEdit className="size-7" />
+          </div>
           <p className="empty-state-title">Campaign not found</p>
-          <p className="empty-state-description">This campaign is missing or was deleted.</p>
+          <p className="empty-state-description">This message is missing or was deleted.</p>
         </CardContent>
       </Card>
     )
@@ -249,165 +255,134 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
   const subjectReady = Boolean(newsletter.subject.trim())
   const smtpReady = Boolean(sender?.smtpConfigId)
   const checklistReady = isSendReady({ senderReady, smtpReady, listsReady, hasRecipients, subjectReady })
-  const postalAddressMissing = !sender?.postalAddress?.trim()
-  const segment = segments.find((item) => item.id === newsletter.segmentId)
-  const segmentMissing = newsletter.segmentId != null && !segment
   const remaining = Math.max(0, recipientCount - summarizeSendLogs(sendLogs).sent)
   const progressPct =
     sendProgress.total > 0 ? ((sendProgress.sent + sendProgress.failed) / sendProgress.total) * 100 : 0
 
   return (
-    <div className="grid gap-4">
-      <Card>
-        <CardContent className="p-5">
-          <div className="status-panel p-5">
-            <div className="grid gap-4 text-sm md:grid-cols-[140px_1fr]">
-              <span className="text-muted-foreground">Subject</span>
-              <span className="font-medium text-foreground">{newsletter.subject || "Not set"}</span>
-
+    <Page className="w-full max-w-[600px]">
+      <Card className="compact-card">
+        <CardContent className="grid gap-5 p-5">
+          {!subjectReady && (
+            <Link href={campaignPhasePath(campaignId, "compose")} className="text-sm underline">
+              Add a subject on the message
+            </Link>
+          )}
+          <div className="grid gap-3 text-sm md:grid-cols-[120px_1fr]">
               <span className="text-muted-foreground">Sender</span>
-              <span className="text-foreground">{sender?.name || "Not set"}</span>
-
-              <span className="text-muted-foreground">Segment</span>
               <span className="text-foreground">
-                {segment?.name || (segmentMissing ? "Removed segment — all selected contacts" : "All selected contacts")}
+                {sender?.name || "Not set"}
+                {!senderReady && (
+                  <>
+                    {" — "}
+                    <Link href={campaignPhasePath(campaignId, "compose")} className="underline">
+                      set it on the message
+                    </Link>
+                  </>
+                )}
               </span>
 
-              <span className="text-muted-foreground">Target Lists</span>
+              {!smtpReady && (
+                <>
+                  <span className="text-muted-foreground">SMTP</span>
+                  <span>
+                    <Link href="/smtp" className="underline">
+                      Connect a server
+                    </Link>
+                  </span>
+                </>
+              )}
+
+              <span className="text-muted-foreground">To</span>
               <div className="flex flex-wrap gap-1">
                 {newsletter.listIds.map((lid) => (
                   <Badge key={lid} variant="outline" className="text-xs">
                     {lists.find((item) => item.id === lid)?.name || "Unknown"}
                   </Badge>
                 ))}
-                {newsletter.listIds.length === 0 && <span className="text-muted-foreground">No lists selected</span>}
+                {newsletter.listIds.length === 0 && (
+                  <span className="text-muted-foreground">
+                    No lists selected
+                    {" — "}
+                    <Link href={campaignPhasePath(campaignId, "compose")} className="underline">
+                      choose them on the message
+                    </Link>
+                  </span>
+                )}
               </div>
 
               <span className="text-muted-foreground">Recipients</span>
-              <span className="text-foreground">{recipientCount}</span>
-
-              <span className="text-muted-foreground">Status</span>
-              <div>
-                <CampaignStatusBadge status={newsletter.status} />
-              </div>
-            </div>
-
-            {postalAddressMissing && (
-              <p className="mt-4 text-sm text-warning">
-                Postal address is empty. Add it on the{" "}
-                <Link href="/senders" className="underline">
-                  sender
-                </Link>{" "}
-                so the footer includes a physical address. Sending is still allowed.
-              </p>
-            )}
-
-            {!checklistReady && (
-              <ul className="mt-4 grid gap-1.5 text-sm">
-                <li className={senderReady ? "text-foreground" : "text-destructive"}>
-                  Sender: {senderReady ? "ready" : "missing — "}
-                  {!senderReady && (
-                    <Link href={campaignPhasePath(campaignId, "compose")} className="underline">
-                      set it in Compose
-                    </Link>
-                  )}
-                </li>
-                <li className={smtpReady ? "text-foreground" : "text-destructive"}>
-                  SMTP: {smtpReady ? "ready" : "missing — "}
-                  {!smtpReady && (
-                    <Link href="/smtp" className="underline">
-                      open SMTP Config
-                    </Link>
-                  )}
-                </li>
-                <li className={listsReady ? "text-foreground" : "text-destructive"}>
-                  Lists: {listsReady ? "selected" : "none — "}
-                  {!listsReady && (
-                    <Link href={campaignPhasePath(campaignId, "compose")} className="underline">
-                      choose lists in Compose
-                    </Link>
-                  )}
-                </li>
-                <li className={hasRecipients ? "text-foreground" : "text-destructive"}>
-                  Recipients: {hasRecipients ? recipientCount : "none — "}
-                  {!hasRecipients && (
+              <span className="text-foreground">
+                {recipientCount}
+                {!hasRecipients && (
+                  <>
+                    {" — "}
                     <Link href="/lists" className="underline">
                       add contacts
                     </Link>
-                  )}
-                </li>
-                <li className={subjectReady ? "text-foreground" : "text-destructive"}>
-                  Subject: {subjectReady ? "set" : "empty — "}
-                  {!subjectReady && (
-                    <Link href={campaignPhasePath(campaignId, "compose")} className="underline">
-                      edit in Compose
-                    </Link>
-                  )}
-                </li>
-              </ul>
-            )}
+                  </>
+                )}
+              </span>
+          </div>
 
-            <div className="action-cluster mt-4">
-              <Button variant="outline" size="sm" onClick={() => { renderPreview(); setPreviewOpen(true) }}>
-                <Eye className="mr-2 size-4" />
-                Preview
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => setTestEmailOpen(true)} disabled={!newsletter.senderId}>
-                <Mail className="mr-2 size-4" />
-                Send Test
-              </Button>
+            <div className="grid gap-3">
               {newsletter.status === "draft" && (
-                <Button size="sm" onClick={() => void prepareConfirm()} disabled={sending || !checklistReady}>
-                  <Send className="mr-2 size-4" />
-                  Send Now
+                <Button className="w-full" onClick={() => void prepareConfirm()} disabled={sending || !checklistReady}>
+                  <Send className="size-4" />
+                  Send now
                 </Button>
               )}
               {(newsletter.status === "sending" || newsletter.status === "sent" || newsletter.status === "sent_with_errors") &&
                 !isThisCampaignSending &&
                 remaining > 0 && (
-                  <Button
-                    size="sm"
-                    onClick={() => void startSend(campaignId)}
-                    disabled={sending || !checklistReady}
-                  >
-                    <Send className="mr-2 size-4" />
-                    {newsletter.status === "sending" ? "Resume Send" : "Send remaining"}
+                  <Button className="w-full" onClick={() => void startSend(campaignId)} disabled={sending || !checklistReady}>
+                    <Send className="size-4" />
+                    {newsletter.status === "sending" ? "Resume send" : "Send remaining"}
                   </Button>
                 )}
-              {newsletter.status === "sent_with_errors" && !isThisCampaignSending && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void startSend(campaignId, { retryFailedOnly: true })}
-                  disabled={sending || !checklistReady}
-                >
-                  <RotateCcw className="mr-2 size-4" />
-                  Retry failed
+              <div className="toolbar-actions">
+                <Button variant="outline" size="sm" onClick={() => { renderPreview(); setPreviewOpen(true) }}>
+                  <Eye className="size-4" />
+                  Preview
                 </Button>
-              )}
-              {newsletter.status !== "draft" && !isThisCampaignSending && (
-                <Button size="sm" variant="outline" onClick={() => setResetConfirmOpen(true)} disabled={sending}>
-                  Reset to Draft
+                <Button variant="outline" size="sm" onClick={() => setTestEmailOpen(true)} disabled={!newsletter.senderId}>
+                  <Mail className="size-4" />
+                  Send test
                 </Button>
-              )}
+                {newsletter.status === "sent_with_errors" && !isThisCampaignSending && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void startSend(campaignId, { retryFailedOnly: true })}
+                    disabled={sending || !checklistReady}
+                  >
+                    <RotateCcw className="size-4" />
+                    Retry failed
+                  </Button>
+                )}
+                {newsletter.status !== "draft" && !isThisCampaignSending && (
+                  <Button size="sm" variant="outline" onClick={() => setResetConfirmOpen(true)} disabled={sending}>
+                    Edit again
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
         </CardContent>
       </Card>
 
       {isThisCampaignSending && (
-        <Card>
+        <Card className="compact-card">
           <CardContent className="p-5">
             <div className="mb-3 flex items-center gap-3">
               <Loader2 className="size-5 animate-spin text-primary" />
               <span className="font-medium text-foreground">
-                {phase === "preparing" && "Preparing campaign..."}
+                {phase === "preparing" && "Preparing…"}
                 {phase === "checking-smtp" && "Verifying SMTP connection..."}
                 {phase === "sending" && "Sending in progress..."}
                 {phase === "finishing" && "Finishing up..."}
               </span>
-              <Button variant="destructive" size="sm" className="ml-auto" onClick={abortSend}>
-                Abort
+              <Button variant="destructive" size="sm" className="ml-auto" onClick={() => setAbortConfirmOpen(true)}>
+                Stop
               </Button>
             </div>
             {phase === "checking-smtp" && (
@@ -415,6 +390,7 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
             )}
             {(phase === "sending" || phase === "finishing") && (
               <>
+                <p className="mb-2 text-xs text-muted-foreground">Keep this tab open. Closing it stops the send.</p>
                 <Progress value={progressPct} className="mb-2" />
                 <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
                   <span>Total: {sendProgress.total}</span>
@@ -453,72 +429,40 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
       )}
 
       {sending && activeNewsletterId !== campaignId && (
-        <Card className="border-primary/30">
-          <CardContent className="p-5">
-            <div className="flex items-center gap-3">
-              <Loader2 className="size-4 animate-spin text-primary" />
-              <span className="text-sm text-muted-foreground">
-                Another campaign is currently being sent ({sendProgress.sent}/{sendProgress.total})
-              </span>
-              {activeNewsletterId != null && (
-                <Button asChild variant="outline" size="sm" className="ml-auto">
-                  <Link href={campaignPhasePath(activeNewsletterId, "send")}>Open that campaign</Link>
-                </Button>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+        <div className="accent-card p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
+            <span className="text-sm text-muted-foreground">
+              Another message is going out ({sendProgress.sent}/{sendProgress.total})
+            </span>
+            {activeNewsletterId != null && (
+              <Button asChild variant="outline" size="sm" className="sm:ml-auto">
+                <Link href={campaignPhasePath(activeNewsletterId, "send")}>Open that message</Link>
+              </Button>
+            )}
+          </div>
+        </div>
       )}
 
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-5 text-warning" />
-              Confirm Send
-            </DialogTitle>
-            <DialogDescription>
-              You are about to send <strong>{newsletter.subject}</strong> to{" "}
-              <strong>{recipientCount} recipients</strong> across {newsletter.listIds.length} list(s). This action
-              cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <ul className="grid gap-1.5 text-sm">
-            <li className={senderReady ? "text-foreground" : "text-destructive"}>
-              Sender: {senderReady ? "ready" : "missing"}
-            </li>
-            <li className={smtpReady ? "text-foreground" : "text-destructive"}>SMTP: {smtpReady ? "ready" : "missing"}</li>
-            <li className={listsReady ? "text-foreground" : "text-destructive"}>
-              Lists: {listsReady ? "selected" : "none"}
-            </li>
-            <li className={hasRecipients ? "text-foreground" : "text-destructive"}>Recipients: {recipientCount}</li>
-            <li className={subjectReady ? "text-foreground" : "text-destructive"}>
-              Subject: {subjectReady ? "set" : "empty"}
-            </li>
-            {newsletter.subject.length > 78 && (
-              <li className="text-warning">Subject is longer than 78 characters and may be truncated by some clients.</li>
-            )}
-            {postalAddressMissing && (
-              <li className="text-warning">Postal address is empty. The footer will not include a physical address.</li>
-            )}
-          </ul>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              onClick={() => {
-                setConfirmOpen(false)
-                void startSend(campaignId)
-              }}
-              disabled={!checklistReady}
-            >
-              <Send className="mr-2 size-4" />
-              Confirm Send
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <SendConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        flags={{
+          senderReady,
+          smtpReady,
+          listsReady,
+          hasRecipients,
+          subjectReady,
+          subject: newsletter.subject,
+          recipientCount,
+          listCount: newsletter.listIds.length,
+          subjectLong: newsletter.subject.length > 78,
+        }}
+        onConfirm={() => {
+          setConfirmOpen(false)
+          void startSend(campaignId)
+        }}
+      />
 
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent className="max-h-[90vh] sm:max-w-3xl">
@@ -526,7 +470,7 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
             <DialogTitle>Email Preview</DialogTitle>
           </DialogHeader>
           {(previewSubject || previewPreheader) && (
-            <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+            <div className="meta-panel">
               {previewSubject && (
                 <p>
                   <span className="text-muted-foreground">Subject: </span>
@@ -616,8 +560,33 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
               Cancel
             </Button>
             <Button onClick={() => void handleSendTest()} disabled={sendingTest || !testEmailAddress.trim()}>
-              {sendingTest ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Send className="mr-2 size-4" />}
+              {sendingTest ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
               {sendingTest ? "Sending..." : "Send Test"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={abortConfirmOpen} onOpenChange={setAbortConfirmOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Stop this send?</DialogTitle>
+            <DialogDescription>
+              Messages already sent stay sent. You can resume the rest later.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAbortConfirmOpen(false)}>
+              Keep sending
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setAbortConfirmOpen(false)
+                abortSend()
+              }}
+            >
+              Stop send
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -626,22 +595,22 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
       <Dialog open={resetConfirmOpen} onOpenChange={setResetConfirmOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Reset campaign to draft?</DialogTitle>
+            <DialogTitle>Move this message back to drafts?</DialogTitle>
             <DialogDescription>
-              This clears all send logs for this campaign and sets it back to draft. Recipients can be emailed again.
+              This clears the delivery log and puts the message back in drafts. Recipients can be emailed again.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setResetConfirmOpen(false)}>
               Cancel
             </Button>
-            <Button variant="destructive" onClick={() => void handleResetToDraft()}>
-              Reset to draft
+            <Button type="button" variant="destructive" onClick={() => void handleResetToDraft()}>
+              Move to drafts
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Page>
   )
 }
 

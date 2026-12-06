@@ -98,17 +98,18 @@ describe("campaign draft persistence", () => {
     preheader: "",
     senderId: 1,
     listIds: [2, 3],
-    segmentId: null,
     utmEnabled: false,
     htmlContent: "[]",
   }
 
-  it("treats matching snapshots as clean and name/subject as required", () => {
+  it("treats matching snapshots as clean and subject as required", () => {
     expect(isCampaignDraftDirty(draft, campaignDraftSnapshot(draft))).toBe(false)
     expect(isCampaignDraftDirty({ ...draft, subject: "Changed" }, campaignDraftSnapshot(draft))).toBe(true)
     expect(isCampaignDraftDirty({ ...draft, preheader: "Peek" }, campaignDraftSnapshot(draft))).toBe(true)
     expect(isCampaignDraftDirty({ ...draft, utmEnabled: true }, campaignDraftSnapshot(draft))).toBe(true)
-    expect(canPersistCampaignDraft({ name: "  ", subject: "Hello" })).toBe(false)
+    expect(canPersistCampaignDraft({ name: "  ", subject: "Hello" })).toBe(true)
+    expect(canPersistCampaignDraft({ name: "Welcome", subject: "  " })).toBe(true)
+    expect(canPersistCampaignDraft({ name: "  ", subject: "  " })).toBe(false)
     expect(canPersistCampaignDraft(draft)).toBe(true)
   })
 
@@ -122,9 +123,9 @@ describe("campaign draft persistence", () => {
 describe("campaign workspace routes", () => {
   it("picks the default phase from campaign status", () => {
     expect(campaignDefaultPhase("draft")).toBe("compose")
-    expect(campaignDefaultPhase("sending")).toBe("send")
-    expect(campaignDefaultPhase("sent")).toBe("logs")
-    expect(campaignDefaultPhase("sent_with_errors")).toBe("logs")
+    expect(campaignDefaultPhase("sending")).toBe("compose")
+    expect(campaignDefaultPhase("sent")).toBe("compose")
+    expect(campaignDefaultPhase("sent_with_errors")).toBe("compose")
   })
 
   it("builds stable campaign URLs and rejects invalid ids", () => {

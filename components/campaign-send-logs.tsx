@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import Link from "next/link"
 import { liveQuery } from "dexie"
 import {
   AlertTriangle,
@@ -12,7 +11,7 @@ import {
   Download,
   Eye,
   FileJson,
-  ScrollText,
+  Users,
   XCircle,
   Wrench,
 } from "lucide-react"
@@ -28,14 +27,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
+import { PageSearch } from "@/components/page-search"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { downloadCsv, downloadJson } from "@/lib/csv"
 import { db, type Newsletter, type SendLog } from "@/lib/db"
 import { countCampaignRecipients, loadSendLogsByNewsletter } from "@/lib/repositories/campaign-repository"
-import { campaignPhasePath, filterSendLogs } from "@/lib/operator"
+import { filterSendLogs } from "@/lib/operator"
 import { summarizeSendLogs } from "@/lib/send-engine"
 import {
   listValidationIssues,
@@ -157,7 +156,7 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
     const subscription = liveQuery(async () => {
       const campaign = await db.newsletters.get(campaignId)
       const logs = await loadSendLogsByNewsletter(campaignId)
-      const contacts = campaign ? await countCampaignRecipients(campaign.listIds, campaign.segmentId ?? null) : 0
+      const contacts = campaign ? await countCampaignRecipients(campaign.listIds) : 0
       return { campaign: campaign ?? null, logs, contacts }
     }).subscribe({
       next: (value) => {
@@ -221,46 +220,40 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
 
   if (sendLogs.length === 0) {
     return (
-      <Card className="compact-card">
+      <Card className="compact-card w-full max-w-[600px]">
         <CardContent className="empty-state">
-          <div className="empty-state-icon">
-            <ScrollText className="size-7" />
-          </div>
-          <p className="empty-state-title">No send yet</p>
-          <p className="empty-state-description">This campaign has no delivery history. Go to Send to deliver it.</p>
-          <Button asChild>
-            <Link href={campaignPhasePath(campaignId, "send")}>Go to Send</Link>
-          </Button>
+          <p className="empty-state-title">Nothing sent yet</p>
+          <p className="empty-state-description">This message has no delivery history yet.</p>
         </CardContent>
       </Card>
     )
   }
 
   return (
-    <div className="grid gap-4">
-      <Card>
-        <CardContent className="grid gap-3 p-5 sm:grid-cols-4">
+    <div className="flex w-full flex-col gap-4">
+      <Card className="compact-card">
+        <CardContent className="stat-panel">
           <div>
-            <p className="text-xs text-muted-foreground">Recipients</p>
-            <p className="text-lg font-semibold">{recipientCount}</p>
+            <p className="stat-label"><Users className="size-3.5" />Recipients</p>
+            <p className="stat-value">{recipientCount}</p>
           </div>
           <div>
-            <p className="text-xs text-muted-foreground">Delivered</p>
-            <p className="text-lg font-semibold text-success">{summarizeSendLogs(sendLogs).sent}</p>
+            <p className="stat-label"><CheckCircle2 className="size-3.5" />Delivered</p>
+            <p className="stat-value text-success">{summarizeSendLogs(sendLogs).sent}</p>
           </div>
           <div>
-            <p className="text-xs text-muted-foreground">Failed</p>
-            <p className="text-lg font-semibold text-destructive">{summarizeSendLogs(sendLogs).failed}</p>
+            <p className="stat-label"><XCircle className="size-3.5" />Failed</p>
+            <p className="stat-value text-destructive">{summarizeSendLogs(sendLogs).failed}</p>
           </div>
           <div>
-            <p className="text-xs text-muted-foreground">Remaining</p>
-            <p className="text-lg font-semibold">{Math.max(0, recipientCount - summarizeSendLogs(sendLogs).sent)}</p>
+            <p className="stat-label"><Clock className="size-3.5" />Remaining</p>
+            <p className="stat-value">{Math.max(0, recipientCount - summarizeSendLogs(sendLogs).sent)}</p>
           </div>
         </CardContent>
       </Card>
 
       {failedCount > 0 && diagnostics.length > 0 && (
-        <Card className="border-destructive/30">
+        <Card className="compact-card border-destructive/30">
           <CardContent className="p-5">
             <Collapsible defaultOpen>
               <CollapsibleTrigger className="flex w-full items-center gap-2 text-left">
@@ -302,18 +295,20 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
         </Card>
       )}
 
-      <Card>
+      <Card className="compact-card">
         <CardContent className="p-0">
           <div className="flex flex-col gap-3 border-b px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
             <h3 className="text-sm font-medium text-foreground">
-              Send Log ({filteredLogs.length} of {sendLogs.length})
+              Deliveries ({filteredLogs.length} of {sendLogs.length})
             </h3>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                placeholder="Search logs"
+            <div className="toolbar-actions">
+              <PageSearch
                 value={logQuery}
-                onChange={(e) => setLogQuery(e.target.value)}
-                className="h-8 w-44"
+                onChange={setLogQuery}
+                placeholder="Search deliveries"
+                ariaLabel="Search deliveries"
+                className="w-full max-w-[11rem]"
+                inputClassName="h-8 text-sm"
               />
               <Select value={logFilter} onValueChange={(value) => setLogFilter(value as "all" | "sent" | "failed")}>
                 <SelectTrigger className="h-8 w-32">
@@ -326,7 +321,7 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
                 </SelectContent>
               </Select>
               <Button variant="outline" size="sm" onClick={handleExportLogs} disabled={filteredLogs.length === 0}>
-                <Download className="mr-2 size-4" />
+                <Download className="size-4" />
                 Export CSV
               </Button>
               <Button
@@ -335,7 +330,7 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
                 onClick={handleDownloadFailedErrors}
                 disabled={failedLogs.length === 0}
               >
-                <FileJson className="mr-2 size-4" />
+                <FileJson className="size-4" />
                 Download errors
               </Button>
             </div>
@@ -503,7 +498,7 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
               onClick={() => errorDialogLog && void handleCopyError(errorDialogLog)}
               disabled={!errorDialogLog}
             >
-              <Copy className="mr-2 size-4" />
+              <Copy className="size-4" />
               Copy
             </Button>
             <Button
@@ -511,7 +506,7 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
               onClick={() => errorDialogLog && handleDownloadError(errorDialogLog)}
               disabled={!errorDialogLog}
             >
-              <Download className="mr-2 size-4" />
+              <Download className="size-4" />
               Download JSON
             </Button>
           </DialogFooter>

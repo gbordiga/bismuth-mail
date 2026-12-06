@@ -2,12 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Copy, FileEdit, Pencil, Plus, ScrollText, Search, Send, Trash2 } from "lucide-react"
+import { Copy, MoreHorizontal, PenLine, ScrollText, Trash2 } from "lucide-react"
+import { PageSearch } from "@/components/page-search"
 import { CampaignStatusBadge } from "@/components/campaign-status-badge"
+import { Page, PageEmpty, PageHeader, PageList, PageListHeader, PageRow } from "@/components/page-layout"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,42 +17,78 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { useDbQuery } from "@/hooks/use-db-table"
-import { db, type EmailList, type Newsletter } from "@/lib/db"
+import { db, type EmailList, type Newsletter, type Sender } from "@/lib/db"
 import {
   campaignNewPath,
   campaignPhasePath,
-  campaignWorkspacePath,
   copyName,
   filterCampaigns,
 } from "@/lib/operator"
 import { toast } from "sonner"
+
+function mailWhen(value: Date | string | null | undefined) {
+  if (!value) return ""
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return ""
+  const now = new Date()
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+  }
+  return date.toLocaleDateString([], { month: "short", day: "numeric" })
+}
+
+function openMail(router: ReturnType<typeof useRouter>, nl: Newsletter) {
+  if (nl.id == null) return
+  router.push(campaignPhasePath(nl.id, "compose"))
+}
+
+function formatFrom(senders: Sender[], senderId: number | null) {
+  if (senderId == null) return "No sender"
+  const sender = senders.find((item) => item.id === senderId)
+  if (!sender) return "Unknown sender"
+  return sender.name.trim() || sender.email
+}
+
+function formatTo(lists: EmailList[], listIds: number[]) {
+  if (listIds.length === 0) return "No recipients"
+  const names = listIds.map((id) => lists.find((list) => list.id === id)?.name?.trim() || "Removed list")
+  if (names.length === 1) return names[0]
+  if (names.length === 2) return `${names[0]}, ${names[1]}`
+  return `${names[0]} +${names.length - 1}`
+}
 
 export function CampaignList() {
   const router = useRouter()
   const [campaignQuery, setCampaignQuery] = useState("")
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null)
 
-  const loadCampaigns = useCallback(async () => {
-    const [newsletters, lists] = await Promise.all([
+  const loadMail = useCallback(async () => {
+    const [newsletters, senders, lists] = await Promise.all([
       db.newsletters.orderBy("createdAt").reverse().toArray(),
+      db.senders.toArray(),
       db.emailLists.toArray(),
     ])
-    return { newsletters, lists }
+    return { newsletters, senders, lists }
   }, [])
 
-  const { data, reload, error } = useDbQuery(loadCampaigns, {
+  const { data, reload, error } = useDbQuery(loadMail, {
     newsletters: [] as Newsletter[],
+    senders: [] as Sender[],
     lists: [] as EmailList[],
   })
-  const newsletters = data.newsletters
-  const lists = data.lists
+  const { newsletters, senders, lists } = data
   const visibleNewsletters = filterCampaigns(newsletters, campaignQuery)
 
   useEffect(() => {
-    if (error) toast.error(`Could not load campaigns: ${error}`)
+    if (error) toast.error(`Could not load mail: ${error}`)
   }, [error])
 
   async function confirmDelete() {
@@ -62,208 +97,155 @@ export function CampaignList() {
     setPendingDeleteId(null)
     await db.sendLogs.where("newsletterId").equals(id).delete()
     await db.newsletters.delete(id)
-    toast.success("Campaign deleted")
+    toast.success("Message deleted")
     void reload()
   }
 
   async function handleDuplicate(nl: Newsletter) {
+    const subject = nl.subject.trim() || "(no subject)"
     await db.newsletters.add({
       ...nl,
       id: undefined,
-      name: copyName(nl.name),
+      name: copyName(subject),
+      subject: copyName(subject),
       preheader: nl.preheader ?? "",
-      segmentId: nl.segmentId ?? null,
       utmEnabled: nl.utmEnabled ?? false,
       status: "draft",
       sentAt: null,
       createdAt: new Date(),
     })
-    toast.success("Campaign duplicated")
+    toast.success("Copied to drafts")
     void reload()
   }
 
   return (
-    <div className="content-area">
-      <div className="section-header">
-        <div>
-          <h2 className="section-title">Campaigns</h2>
-          <p className="section-description">Create, send, and review your email campaigns</p>
-        </div>
-        <Button onClick={() => router.push(campaignNewPath())}>
-          <Plus className="mr-2 size-4" />
-          New Campaign
-        </Button>
-      </div>
+    <Page>
+      <PageHeader
+        title="Mail"
+        actions={
+          <Button onClick={() => router.push(campaignNewPath())}>
+            <PenLine className="size-4" />
+            Compose
+          </Button>
+        }
+      />
 
       {newsletters.length === 0 ? (
-        <Card className="compact-card">
-          <CardContent className="empty-state">
-            <div className="empty-state-icon">
-              <FileEdit className="size-7" />
-            </div>
-            <CardTitle className="empty-state-title">No campaigns yet</CardTitle>
-            <CardDescription className="empty-state-description">
-              Create your first campaign to start sending emails
-            </CardDescription>
-            <Button onClick={() => router.push(campaignNewPath())}>
-              <Plus className="mr-2 size-4" />
-              New Campaign
-            </Button>
-          </CardContent>
-        </Card>
+        <PageEmpty
+          title="No mail yet"
+          description="Write a message, choose who receives it, and send it from here."
+        />
       ) : (
-        <Card className="compact-card">
-          <CardContent className="p-0">
-            {newsletters.length > 1 && (
-              <div className="border-b px-3 py-2.5">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
-                  <Input
-                    value={campaignQuery}
-                    onChange={(e) => setCampaignQuery(e.target.value)}
-                    placeholder="Search campaigns by name or subject"
-                    className="pl-8"
-                    aria-label="Search campaigns"
-                  />
+        <>
+          {newsletters.length > 1 && (
+            <PageSearch value={campaignQuery} onChange={setCampaignQuery} ariaLabel="Search mail" />
+          )}
+          {visibleNewsletters.length === 0 ? (
+            <p className="inline-hint">No messages match that search.</p>
+          ) : (
+            <PageList>
+              <PageListHeader hiddenOnMobile>
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <span className="w-[9.5rem] shrink-0">From</span>
+                  <span className="w-[8.5rem] shrink-0">To</span>
+                  <span className="min-w-0 flex-1">Subject</span>
+                  <span className="w-[4.75rem] shrink-0">Status</span>
+                  <span className="w-16 shrink-0 text-right">Date</span>
                 </div>
-              </div>
-            )}
-            {visibleNewsletters.length === 0 ? (
-              <p className="px-5 py-8 text-center text-sm text-muted-foreground">No campaigns match that search.</p>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Subject</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Lists</TableHead>
-                    <TableHead>Created</TableHead>
-                    <TableHead className="text-right">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visibleNewsletters.map((nl) => (
-                    <TableRow
-                      key={nl.id}
-                      className="cursor-pointer"
-                      onClick={() => {
-                        if (nl.id != null) router.push(campaignWorkspacePath(nl.id))
-                      }}
+                <span className="size-9 shrink-0" />
+              </PageListHeader>
+              {visibleNewsletters.map((nl) => {
+                const subject = nl.subject.trim() || "(no subject)"
+                const from = formatFrom(senders, nl.senderId)
+                const to = formatTo(lists, nl.listIds)
+                const when = mailWhen(nl.sentAt ?? nl.createdAt)
+                return (
+                  <PageRow key={nl.id}>
+                    <button
+                      type="button"
+                      className="list-row-button"
+                      onClick={() => openMail(router, nl)}
                     >
-                      <TableCell className="font-medium">{nl.name}</TableCell>
-                      <TableCell className="max-w-[200px] truncate text-sm">{nl.subject}</TableCell>
-                      <TableCell>
-                        <CampaignStatusBadge status={nl.status} />
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1">
-                          {nl.listIds.map((lid) => {
-                            const list = lists.find((item) => item.id === lid)
-                            return list ? (
-                              <Badge key={lid} variant="outline" className="text-xs">
-                                {list.name}
-                              </Badge>
-                            ) : null
-                          })}
-                          {nl.listIds.length === 0 && <span className="text-xs text-muted-foreground">None</span>}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {nl.createdAt ? new Date(nl.createdAt).toLocaleDateString() : "-"}
-                      </TableCell>
-                      <TableCell className="text-right" onClick={(event) => event.stopPropagation()}>
-                        <TooltipProvider>
-                          <div className="flex items-center justify-end gap-1">
-                            {nl.status === "draft" && nl.id != null && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    aria-label="Edit campaign"
-                                    onClick={() => router.push(campaignPhasePath(nl.id!, "compose"))}
-                                  >
-                                    <Pencil className="size-4" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>Edit campaign</TooltipContent>
-                              </Tooltip>
-                            )}
-                            {nl.id != null && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    aria-label="Send campaign"
-                                    onClick={() => router.push(campaignPhasePath(nl.id!, "send"))}
-                                  >
-                                    <Send className="size-4" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>Send campaign</TooltipContent>
-                              </Tooltip>
-                            )}
-                            {nl.status !== "draft" && nl.id != null && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    aria-label="View send logs"
-                                    onClick={() => router.push(campaignPhasePath(nl.id!, "logs"))}
-                                  >
-                                    <ScrollText className="size-4" />
-                                  </Button>
-                                </TooltipTrigger>
-                                <TooltipContent>View send logs</TooltipContent>
-                              </Tooltip>
-                            )}
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Duplicate campaign"
-                                  onClick={() => void handleDuplicate(nl)}
-                                >
-                                  <Copy className="size-4" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>Duplicate campaign</TooltipContent>
-                            </Tooltip>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Delete campaign"
-                                  onClick={() => setPendingDeleteId(nl.id!)}
-                                >
-                                  <Trash2 className="size-4 text-destructive" />
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent>Delete campaign</TooltipContent>
-                            </Tooltip>
-                          </div>
-                        </TooltipProvider>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </CardContent>
-        </Card>
+                      <span className="flex min-w-0 flex-col gap-0.5 sm:hidden">
+                        <span className="flex items-baseline gap-3">
+                          <span className="min-w-0 flex-1 truncate text-sm font-medium">{from}</span>
+                          {nl.status === "draft" ||
+                          nl.status === "sending" ||
+                          nl.status === "sent_with_errors" ? (
+                            <CampaignStatusBadge status={nl.status} />
+                          ) : null}
+                          <time
+                            className="shrink-0 text-xs text-muted-foreground"
+                            dateTime={(nl.sentAt ?? nl.createdAt)?.toISOString?.() ?? undefined}
+                          >
+                            {when}
+                          </time>
+                        </span>
+                        <span className="truncate text-sm text-muted-foreground">{to}</span>
+                        <span className="truncate text-sm">{subject}</span>
+                      </span>
+                      <span className="hidden min-w-0 items-center gap-3 sm:flex">
+                        <span className="w-[9.5rem] shrink-0 truncate text-sm font-medium">{from}</span>
+                        <span className="w-[8.5rem] shrink-0 truncate text-sm text-muted-foreground">{to}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm">{subject}</span>
+                        <span className="flex w-[4.75rem] shrink-0 items-center">
+                          {nl.status === "draft" ||
+                          nl.status === "sending" ||
+                          nl.status === "sent_with_errors" ? (
+                            <CampaignStatusBadge status={nl.status} />
+                          ) : null}
+                        </span>
+                        <time
+                          className="w-16 shrink-0 text-right text-xs text-muted-foreground"
+                          dateTime={(nl.sentAt ?? nl.createdAt)?.toISOString?.() ?? undefined}
+                        >
+                          {when}
+                        </time>
+                      </span>
+                    </button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="icon" aria-label={`Actions for ${subject}`}>
+                          <MoreHorizontal className="size-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {nl.status !== "draft" && nl.id != null && (
+                          <DropdownMenuItem
+                            onClick={() => router.push(campaignPhasePath(nl.id!, "logs"))}
+                          >
+                            <ScrollText className="size-4" />
+                            Delivery
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem onClick={() => void handleDuplicate(nl)}>
+                          <Copy className="size-4" />
+                          Duplicate
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onClick={() => setPendingDeleteId(nl.id!)}
+                        >
+                          <Trash2 className="size-4" />
+                          Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </PageRow>
+                )
+              })}
+            </PageList>
+          )}
+        </>
       )}
 
       <AlertDialog open={pendingDeleteId !== null} onOpenChange={(open) => !open && setPendingDeleteId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete campaign?</AlertDialogTitle>
+            <AlertDialogTitle>Delete this message?</AlertDialogTitle>
             <AlertDialogDescription>
-              This action deletes the campaign and all related send logs. It cannot be undone.
+              This deletes the message and its delivery log. It cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -272,11 +254,11 @@ export function CampaignList() {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={() => void confirmDelete()}
             >
-              Delete campaign
+              Delete
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </Page>
   )
 }

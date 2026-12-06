@@ -1,18 +1,21 @@
-import { Badge } from "@/components/ui/badge"
 import type { Newsletter } from "@/lib/db"
 import { campaignStatusLabel } from "@/lib/send-engine"
+import { cn } from "@/lib/utils"
 
 export function CampaignStatusBadge({ status }: { status: Newsletter["status"] }) {
-  switch (status) {
-    case "draft":
-      return <Badge variant="secondary">{campaignStatusLabel(status)}</Badge>
-    case "sending":
-      return <Badge className="bg-warning text-warning-foreground">{campaignStatusLabel(status)}</Badge>
-    case "sent":
-      return <Badge className="bg-success text-success-foreground">{campaignStatusLabel(status)}</Badge>
-    case "sent_with_errors":
-      return <Badge className="bg-warning text-warning-foreground">{campaignStatusLabel(status)}</Badge>
-    default:
-      return <Badge variant="outline">{campaignStatusLabel(status)}</Badge>
-  }
+  const label = campaignStatusLabel(status)
+
+  return (
+    <span
+      className={cn(
+        "shrink-0 text-xs",
+        status === "sent" && "text-success",
+        status === "sending" && "text-primary",
+        status === "sent_with_errors" && "text-warning-foreground",
+        (status === "draft" || !status) && "text-muted-foreground",
+      )}
+    >
+      {label}
+    </span>
+  )
 }

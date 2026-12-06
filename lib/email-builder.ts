@@ -1,6 +1,7 @@
 import DOMPurify from "isomorphic-dompurify"
 import { imageContentId, parseDataUrl } from "@/lib/attachments"
 import { parseColumnsContent, type ColumnChildBlock } from "@/lib/columns"
+import { editorFontsStylesheetUrl } from "@/lib/editor-fonts"
 
 export type BlockType = "text" | "image" | "button" | "divider" | "html" | "attachment" | "columns"
 
@@ -225,13 +226,17 @@ export function buildFullHtml(
     .join("\n")
   const hiddenPreheader = preheaderHtml(options.preheader)
   const address = postalAddressHtml(options.postalAddress)
+  const fontsHref = escapeHtmlAttribute(editorFontsStylesheetUrl())
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="${fontsHref}" />
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 0; background-color: #f4f4f5; }
+  body { font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; margin: 0; padding: 0; background-color: #f4f4f5; }
   .email-wrapper { max-width: 600px; margin: 0 auto; background-color: #ffffff; }
   .email-body { padding: 32px 24px; }
   .email-footer { padding: 24px; border-top: 1px solid #e5e7eb; text-align: center; font-size: 12px; color: #71717a; }

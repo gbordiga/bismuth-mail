@@ -22,7 +22,7 @@ export function filterCampaigns<T extends { id?: number; name: string; subject: 
   query: string,
   selectedId?: number | null,
 ): T[] {
-  const filtered = filterByQuery(campaigns, query, (campaign) => [campaign.name, campaign.subject])
+  const filtered = filterByQuery(campaigns, query, (campaign) => [campaign.subject, campaign.name])
   if (selectedId == null || filtered.some((campaign) => campaign.id === selectedId)) {
     return filtered
   }
@@ -70,7 +70,6 @@ export type CampaignDraftFields = {
   preheader: string
   senderId: number | null
   listIds: number[]
-  segmentId: number | null
   utmEnabled: boolean
   htmlContent: string
 }
@@ -82,7 +81,6 @@ export function campaignDraftSnapshot(draft: CampaignDraftFields): string {
     preheader: draft.preheader ?? "",
     senderId: draft.senderId,
     listIds: draft.listIds,
-    segmentId: draft.segmentId ?? null,
     utmEnabled: draft.utmEnabled ?? false,
     htmlContent: draft.htmlContent,
   })
@@ -93,7 +91,7 @@ export function isCampaignDraftDirty(current: CampaignDraftFields, baseline: str
 }
 
 export function canPersistCampaignDraft(draft: Pick<CampaignDraftFields, "name" | "subject">): boolean {
-  return draft.name.trim().length > 0 && draft.subject.trim().length > 0
+  return draft.subject.trim().length > 0 || draft.name.trim().length > 0
 }
 
 export type CampaignLeaveAction = "close" | "save" | "confirm"
@@ -107,11 +105,9 @@ export function campaignLeaveAction(isDirty: boolean, canPersist: boolean): Camp
 export type CampaignPhase = "compose" | "send" | "logs"
 
 export function campaignDefaultPhase(
-  status: "draft" | "sending" | "sent" | "sent_with_errors",
+  _status: "draft" | "sending" | "sent" | "sent_with_errors",
 ): CampaignPhase {
-  if (status === "draft") return "compose"
-  if (status === "sending") return "send"
-  return "logs"
+  return "compose"
 }
 
 export function campaignListPath(): string {

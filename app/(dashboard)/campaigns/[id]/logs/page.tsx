@@ -4,7 +4,7 @@ import { useParams, useRouter } from "next/navigation"
 import { useEffect } from "react"
 import { CampaignSendLogs } from "@/components/campaign-send-logs"
 import { CampaignWorkspace } from "@/components/campaign-workspace"
-import { campaignListPath, parseCampaignId } from "@/lib/operator"
+import { campaignListPath, campaignPhasePath, parseCampaignId } from "@/lib/operator"
 
 export default function CampaignLogsPage() {
   const params = useParams<{ id: string }>()
@@ -18,7 +18,12 @@ export default function CampaignLogsPage() {
   if (campaignId == null) return null
 
   return (
-    <CampaignWorkspace campaignId={campaignId} phase="logs">
+    <CampaignWorkspace
+      campaignId={campaignId}
+      backHref={campaignPhasePath(campaignId, "compose")}
+      backLabel="Message"
+      title="Delivery"
+    >
       <CampaignSendLogs campaignId={campaignId} />
     </CampaignWorkspace>
   )

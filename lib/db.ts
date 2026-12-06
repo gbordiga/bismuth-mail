@@ -1,7 +1,8 @@
 import Dexie, { type EntityTable } from "dexie"
+import { markDataChanged } from "@/lib/backup-state"
 
 // --- Types ---
-export const DB_SCHEMA_VERSION = 8
+export const DB_SCHEMA_VERSION = 9
 
 export interface SmtpConfig {
   id?: number
@@ -60,7 +61,6 @@ export interface Newsletter {
   htmlContent: string
   senderId: number | null
   listIds: number[]
-  segmentId: number | null
   utmEnabled: boolean
   status: "draft" | "sending" | "sent" | "sent_with_errors"
   sentAt: Date | null
@@ -93,23 +93,6 @@ export interface ContactTag {
   createdAt: Date
 }
 
-export interface SegmentFieldCondition {
-  name: string
-  op: "equals" | "contains"
-  value: string
-}
-
-export interface Segment {
-  id?: number
-  name: string
-  listIds: number[]
-  tags: string[]
-  tagMatch: "any" | "all"
-  subscription: "subscribed" | "any"
-  fieldCondition?: SegmentFieldCondition
-  createdAt: Date
-}
-
 export interface Template {
   id?: number
   name: string
@@ -130,7 +113,6 @@ const db = new Dexie("NewsletterApp") as Dexie & {
   sendLogs: EntityTable<SendLog, "id">
   suppressedEmails: EntityTable<SuppressedEmail, "id">
   contactTags: EntityTable<ContactTag, "id">
-  segments: EntityTable<Segment, "id">
   templates: EntityTable<Template, "id">
 }
 
@@ -373,5 +355,51 @@ db.version(8)
         if (typeof sender.postalAddress !== "string") sender.postalAddress = ""
       })
   })
+
+db.version(9)
+  .stores({
+    smtpConfigs: "++id, name, createdAt",
+    senders: "++id, name, email, smtpConfigId, createdAt",
+    emailLists: "++id, name, createdAt",
+    contacts: "++id, listId, email, subscribedAt, unsubscribed",
+    newsletters: "++id, name, status, createdAt",
+    sendLogs: "++id, newsletterId, [newsletterId+contactEmail], status",
+    suppressedEmails: "++id, &email, createdAt",
+    contactTags: "++id, email, &[email+tag], createdAt",
+    segments: null,
+    templates: "++id, name, createdAt",
+  })
+  .upgrade(async (tx) => {
+    await tx
+      .table("newsletters")
+      .toCollection()
+      .modify((newsletter) => {
+        delete newsletter.segmentId
+      })
+  })
+
+if (typeof window !== "undefined") {
+  db.use({
+    stack: "dbcore",
+    name: "markBackupDirty",
+    create(downlevelDatabase) {
+      return {
+        ...downlevelDatabase,
+        table(tableName) {
+          const table = downlevelDatabase.table(tableName)
+          return {
+            ...table,
+            mutate(req) {
+              const result = table.mutate(req)
+              if (req.type !== "add" && req.type !== "put" && req.type !== "delete") return result
+              void result.then(() => markDataChanged())
+              return result
+            },
+          }
+        },
+      }
+    },
+  })
+}
 
 export { db }

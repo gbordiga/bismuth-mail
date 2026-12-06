@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
-import { SegmentManager } from "@/components/segment-manager"
+import { Page, PageEmpty, PageHeader, PageList, PageListHeader, PageRow, PageTab, PageTabs, PageToolbar } from "@/components/page-layout"
 import { db, type EmailList, type Contact, type CustomField, type SuppressedEmail } from "@/lib/db"
 import { downloadCsv, parseCSV } from "@/lib/csv"
 import { isValidEmail, normalizeEmail } from "@/lib/email"
@@ -20,7 +20,6 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -32,7 +31,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -43,8 +41,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { Plus, Pencil, Trash2, Users, Upload, ArrowLeft, X, Download, UserPlus, Sparkles, UserMinus, UserCheck, Ban, Copy } from "lucide-react"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { PageSearch } from "@/components/page-search"
+import { Plus, Pencil, Trash2, Upload, X, Download, UserPlus, Sparkles, UserMinus, UserCheck, Ban, Copy, MoreHorizontal, Users } from "lucide-react"
 import { toast } from "sonner"
 
 // --- List Management Component ---
@@ -106,6 +111,7 @@ export function EmailListSection() {
   const [pendingBulkDelete, setPendingBulkDelete] = useState(false)
   const [suppressed, setSuppressed] = useState<SuppressedEmail[]>([])
   const [suppressEmailInput, setSuppressEmailInput] = useState("")
+  const [listsTab, setListsTab] = useState<"lists" | "suppression">("lists")
 
   const loadLists = useCallback(async () => {
     const all = await db.emailLists.orderBy("createdAt").reverse().toArray()
@@ -215,11 +221,6 @@ export function EmailListSection() {
     const referencingNls = await db.newsletters.filter((nl) => nl.listIds.includes(id)).toArray()
     for (const nl of referencingNls) {
       await db.newsletters.update(nl.id!, { listIds: nl.listIds.filter((lid) => lid !== id) })
-    }
-    const segments = await db.segments.filter((segment) => segment.listIds.includes(id)).toArray()
-    for (const segment of segments) {
-      if (segment.id == null) continue
-      await db.segments.update(segment.id, { listIds: segment.listIds.filter((listId) => listId !== id) })
     }
     await db.emailLists.delete(id)
     if (selectedList?.id === id) setSelectedList(null)
@@ -672,150 +673,119 @@ export function EmailListSection() {
   // --- Render: List View ---
   if (!selectedList) {
     return (
-      <div className="content-area">
-        <div className="section-header">
-          <div>
-            <h2 className="section-title">Email Lists</h2>
-            <p className="section-description">Manage your contact lists and custom fields</p>
-          </div>
-          <Button onClick={openCreateList}>
-            <Plus className="mr-2 size-4" />
-            Create List
-          </Button>
-        </div>
+      <Page>
+        <PageHeader
+          title="Lists"
+          actions={
+            listsTab === "lists" ? (
+              <Button onClick={openCreateList}>
+                <Plus className="size-4" />
+                Create List
+              </Button>
+            ) : null
+          }
+          tabs={
+            <PageTabs label="Audience">
+              {(
+                [
+                  { id: "lists" as const, label: "Lists", count: lists.length, icon: Users },
+                  { id: "suppression" as const, label: "Suppression", count: suppressed.length, icon: Ban },
+                ]
+              ).map((item) => {
+                const Icon = item.icon
+                return (
+                  <PageTab key={item.id} active={listsTab === item.id} onClick={() => setListsTab(item.id)}>
+                    <Icon className="size-4" />
+                    {item.label}
+                    {"count" in item && item.count != null ? (
+                      <span className="text-muted-foreground">{item.count}</span>
+                    ) : null}
+                  </PageTab>
+                )
+              })}
+            </PageTabs>
+          }
+        />
 
-        {lists.length === 0 ? (
-          <Card>
-            <CardContent className="flex flex-col items-center justify-center py-12">
-              <Users className="mb-4 size-12 text-muted-foreground/40" />
-              <CardTitle className="mb-2 text-base">No email lists yet</CardTitle>
-              <CardDescription>Create your first list to start collecting contacts</CardDescription>
-            </CardContent>
-          </Card>
+        {listsTab === "lists" && (
+        lists.length === 0 ? (
+          <PageEmpty
+            title="No email lists yet"
+            description="Create a list, then add or import contacts."
+          />
         ) : (
           <>
             {lists.length > 1 && (
-              <Input
+              <PageSearch
                 value={listQuery}
-                onChange={(e) => setListQuery(e.target.value)}
-                placeholder="Search lists by name or description"
-                className="max-w-md"
-                aria-label="Search lists"
+                onChange={setListQuery}
+                placeholder="Search lists"
+                ariaLabel="Search lists"
               />
             )}
             {visibleLists.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No lists match that search.</p>
+              <p className="inline-hint">No lists match that search.</p>
             ) : (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {visibleLists.map((list) => (
-              <Card
-                key={list.id}
-                className="cursor-pointer transition-shadow hover:shadow-md focus-within:ring-2 focus-within:ring-primary/30"
-                role="button"
-                tabIndex={0}
-                aria-label={`Open list ${list.name}`}
-                onClick={() => setSelectedList(list)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault()
-                    setSelectedList(list)
-                  }
-                }}
-              >
-                <CardContent className="p-5">
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <h3 className="font-semibold text-foreground">{list.name}</h3>
-                      <p className="mt-1 text-sm text-muted-foreground line-clamp-2">
-                        {list.description || "No description"}
-                      </p>
-                    </div>
-                    <TooltipProvider>
-                      <div className="ml-3 flex items-center gap-1">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              aria-label={`Edit list ${list.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                openEditList(list)
-                              }}
-                            >
-                              <Pencil className="size-4" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>Edit list</TooltipContent>
-                        </Tooltip>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              aria-label={`Duplicate list ${list.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                void handleDuplicateList(list)
-                              }}
-                            >
-                              <Copy className="size-4" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>Duplicate list</TooltipContent>
-                        </Tooltip>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              aria-label={`Delete list ${list.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                handleDeleteList(list.id!)
-                              }}
-                            >
-                              <Trash2 className="size-4 text-destructive" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>Delete list</TooltipContent>
-                        </Tooltip>
-                      </div>
-                    </TooltipProvider>
-                  </div>
-                  <div className="mt-4 flex items-center gap-3">
-                    <Badge variant="secondary">
-                      <Users className="mr-1 size-3" />
-                      {list.contactCount} contacts
-                    </Badge>
-                    {list.customFields.length > 0 && (
-                      <Badge variant="outline">
-                        {list.customFields.length} custom field{list.customFields.length > 1 ? "s" : ""}
-                      </Badge>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
+            <PageList>
+              <PageListHeader>
+                <span className="size-4 shrink-0" />
+                <span className="min-w-0 flex-1">Name</span>
+                <span className="hidden w-24 shrink-0 text-right sm:block">Contacts</span>
+                <span className="size-9 shrink-0" />
+              </PageListHeader>
+              {visibleLists.map((list) => (
+                <PageRow key={list.id}>
+                  <Users className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <button
+                    type="button"
+                    className="list-row-button"
+                    aria-label={`Open list ${list.name}`}
+                    onClick={() => setSelectedList(list)}
+                  >
+                    <span className="block truncate text-sm font-medium">{list.name}</span>
+                    {list.description?.trim() ? (
+                      <span className="block truncate text-sm text-muted-foreground">{list.description}</span>
+                    ) : null}
+                  </button>
+                  <span className="hidden w-24 shrink-0 text-right text-xs tabular-nums text-muted-foreground sm:block">
+                    {list.contactCount}
+                  </span>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" aria-label={`Actions for ${list.name}`}>
+                        <MoreHorizontal className="size-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => openEditList(list)}>
+                        <Pencil className="size-4" />
+                        Edit
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => void handleDuplicateList(list)}>
+                        <Copy className="size-4" />
+                        Duplicate
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onClick={() => handleDeleteList(list.id!)}>
+                        <Trash2 className="size-4" />
+                        Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </PageRow>
+              ))}
+            </PageList>
             )}
           </>
+        )
         )}
 
-        <SegmentManager lists={lists} />
-
-        <Card>
-          <CardContent className="grid gap-4 p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <CardTitle className="text-base">Global suppression list</CardTitle>
-                <CardDescription>
-                  Suppressed addresses are skipped on every campaign, across all lists. Data stays in this browser.
-                </CardDescription>
-              </div>
-              <Ban className="size-5 text-muted-foreground" />
-            </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
+        {listsTab === "suppression" && (
+          <>
+            <p className="page-description">
+              These addresses are skipped on every message, across all lists.
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <Input
                 type="email"
                 placeholder="email@example.com"
@@ -824,34 +794,48 @@ export function EmailListSection() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void handleAddSuppressed()
                 }}
+                aria-label="Email to suppress"
+                className="sm:max-w-sm"
               />
-              <Button variant="outline" onClick={() => void handleAddSuppressed()}>
-                Suppress
-              </Button>
-              <Button variant="outline" onClick={handleExportSuppressed} disabled={suppressed.length === 0}>
-                Export CSV
-              </Button>
+              <div className="toolbar-actions">
+                <Button variant="outline" onClick={() => void handleAddSuppressed()}>
+                  <Ban className="size-4" />
+                  Suppress
+                </Button>
+                <Button variant="outline" onClick={handleExportSuppressed} disabled={suppressed.length === 0}>
+                  <Download className="size-4" />
+                  Export
+                </Button>
+              </div>
             </div>
             {suppressed.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No suppressed emails yet.</p>
+              <PageEmpty
+                title="Nothing suppressed"
+                description="Add an address here to keep it off every send."
+              />
             ) : (
-              <div className="flex flex-wrap gap-2">
+              <PageList>
+                <PageListHeader>
+                  <span className="min-w-0 flex-1">Email</span>
+                  <span className="w-20 shrink-0 text-right">Actions</span>
+                </PageListHeader>
                 {suppressed.map((row) => (
-                  <Badge key={row.email} variant="secondary" className="gap-1 pr-1">
-                    {row.email}
-                    <button
+                  <PageRow key={row.email}>
+                    <span className="min-w-0 flex-1 truncate font-mono text-sm">{row.email}</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="w-20 justify-end"
                       onClick={() => void handleRemoveSuppressed(row.email)}
-                      aria-label={`Remove ${row.email} from suppression`}
-                      className="ml-1 rounded-full p-0.5 hover:bg-muted"
                     >
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
+                      Remove
+                    </Button>
+                  </PageRow>
                 ))}
-              </div>
+              </PageList>
             )}
-          </CardContent>
-        </Card>
+          </>
+        )}
 
         {/* Create/Edit List Dialog */}
         <Dialog open={listDialogOpen} onOpenChange={setListDialogOpen}>
@@ -949,110 +933,115 @@ export function EmailListSection() {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-      </div>
+      </Page>
     )
   }
 
   // --- Render: Contact Detail View ---
   return (
-    <div className="content-area">
-      <div className="section-header">
-        <div className="flex items-center gap-3">
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" onClick={() => setSelectedList(null)} aria-label="Back to lists">
-                <ArrowLeft className="size-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Back to lists</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <div className="flex-1">
-          <h2 className="section-title">{selectedList.name}</h2>
-          <p className="section-description">
-            {selectedList.description || "No description"} &middot; {contacts.length} contacts
-          </p>
-        </div>
-        </div>
-        <div className="action-cluster">
-          <Button variant="outline" onClick={handleCleanList}>
-            <Sparkles className="mr-2 size-4" />
-            Clean List
-          </Button>
-          <label htmlFor="csv-upload" className="cursor-pointer">
-            <Button variant="outline" asChild>
-              <span>
-                <Upload className="mr-2 size-4" />
-                Import CSV
-              </span>
-            </Button>
-          </label>
+    <Page>
+      <PageHeader
+        title={selectedList.name}
+        description={
+          <>
+            {contacts.length} {contacts.length === 1 ? "contact" : "contacts"}
+            {selectedList.description?.trim() ? ` · ${selectedList.description}` : ""}
+          </>
+        }
+        onBack={() => setSelectedList(null)}
+        backLabel="Lists"
+        actions={
+          <>
           <input id="csv-upload" type="file" accept=".csv,.txt" className="hidden" onChange={handleFileUpload} />
-          <Button variant="outline" onClick={handleExportCsv} disabled={filteredContacts.length === 0}>
-            <Download className="mr-2 size-4" />
-            Export CSV
-          </Button>
           <Button onClick={openCreateContact}>
-            <UserPlus className="mr-2 size-4" />
-            Add Contact
+            <UserPlus className="size-4" />
+            Add
           </Button>
-        </div>
-      </div>
-
-      {/* Search */}
-      <Input
-        placeholder="Search contacts by email, first name, or last name..."
-        value={searchQuery}
-        onChange={(e) => {
-          setSearchQuery(e.target.value)
-          setContactPage(1)
-        }}
-        className="max-w-md"
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="icon" aria-label="List actions">
+                <MoreHorizontal className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => document.getElementById("csv-upload")?.click()}>
+                <Upload className="size-4" />
+                Import CSV
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={handleExportCsv} disabled={filteredContacts.length === 0}>
+                <Download className="size-4" />
+                Export CSV
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={handleCleanList}>
+                <Sparkles className="size-4" />
+                Clean duplicates
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => openEditList(selectedList)}>
+                <Pencil className="size-4" />
+                Edit list
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          </>
+        }
       />
-      <Select
-        value={subscriptionFilter}
-        onValueChange={(v) => {
-          setSubscriptionFilter(v as "all" | "subscribed" | "unsubscribed")
-          setContactPage(1)
-        }}
-      >
-        <SelectTrigger className="w-[180px]">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">All contacts</SelectItem>
-          <SelectItem value="subscribed">Subscribed</SelectItem>
-          <SelectItem value="unsubscribed">Unsubscribed</SelectItem>
-        </SelectContent>
-      </Select>
-      <Select
-        value={activeTagFilter}
-        onValueChange={(value) => {
-          setTagFilter(value)
-          setContactPage(1)
-        }}
-      >
-        <SelectTrigger className="w-[180px]" aria-label="Filter by tag">
-          <SelectValue placeholder="All tags" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">All tags</SelectItem>
-          {availableTags.map((tag) => (
-            <SelectItem key={tag} value={tag}>
-              {tag}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+
+      <PageToolbar>
+        <PageSearch
+          value={searchQuery}
+          onChange={(value) => {
+            setSearchQuery(value)
+            setContactPage(1)
+          }}
+          placeholder="Search contacts…"
+          ariaLabel="Search contacts"
+          className="sm:max-w-xs"
+        />
+        <Select
+          value={subscriptionFilter}
+          onValueChange={(v) => {
+            setSubscriptionFilter(v as "all" | "subscribed" | "unsubscribed")
+            setContactPage(1)
+          }}
+        >
+          <SelectTrigger className="w-full sm:w-[180px]">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All contacts</SelectItem>
+            <SelectItem value="subscribed">Subscribed</SelectItem>
+            <SelectItem value="unsubscribed">Unsubscribed</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select
+          value={activeTagFilter}
+          onValueChange={(value) => {
+            setTagFilter(value)
+            setContactPage(1)
+          }}
+        >
+          <SelectTrigger className="w-full sm:w-[180px]" aria-label="Filter by tag">
+            <SelectValue placeholder="All tags" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All tags</SelectItem>
+            {availableTags.map((tag) => (
+              <SelectItem key={tag} value={tag}>
+                {tag}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </PageToolbar>
       {selectedContacts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2">
-          <span className="text-sm font-medium">{selectedContacts.length} selected</span>
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2">
+          <span className="mr-1 text-sm font-medium">{selectedContacts.length} selected</span>
           <Button size="sm" variant="outline" onClick={() => openTagDialog("add", selectedContacts.map((contact) => contact.email))}>
-            Add tag
+            Tag
           </Button>
           <Button size="sm" variant="outline" onClick={() => openTagDialog("remove", selectedContacts.map((contact) => contact.email))}>
-            Remove tag
+            Untag
           </Button>
           <Button size="sm" variant="outline" onClick={() => void handleBulkUnsubscribe()}>
             Unsubscribe
@@ -1066,7 +1055,7 @@ export function EmailListSection() {
             }}
             disabled={lists.filter((list) => list.id !== selectedList.id).length === 0}
           >
-            Copy to list
+            Copy
           </Button>
           <Button size="sm" variant="outline" onClick={() => setPendingBulkDelete(true)}>
             Delete
@@ -1077,243 +1066,225 @@ export function EmailListSection() {
         </div>
       )}
 
-      {/* Validation Summary Cards */}
-      {(lastCleanupResult || lastImportReport) && (
-        <div className="grid gap-3 md:grid-cols-2">
-          {lastCleanupResult && (
-            <Card className="border-amber-300/60 bg-amber-50/40 dark:bg-amber-950/10">
-              <CardContent className="flex flex-col gap-2 p-4">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-sm">Last Cleanup Result</CardTitle>
-                  <Badge variant="outline">{lastCleanupResult.at.toLocaleTimeString()}</Badge>
-                </div>
-                <div className="text-2xl font-semibold">{lastCleanupResult.removed} removed</div>
-                <p className="text-sm text-muted-foreground">
-                  Duplicate emails removed: {lastCleanupResult.duplicatesRemoved}
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  Invalid email format removed: {lastCleanupResult.invalidRemoved}
-                </p>
-              </CardContent>
-            </Card>
-          )}
-          {lastImportReport && (
-            <Card className="border-blue-300/60 bg-blue-50/40 dark:bg-blue-950/10">
-              <CardContent className="flex flex-col gap-2 p-4">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-sm">Last Import Validation</CardTitle>
-                  <Badge variant="outline">{lastImportReport.at.toLocaleTimeString()}</Badge>
-                </div>
-                <p className="text-sm">
-                  Imported: <span className="font-semibold">{lastImportReport.imported}</span>
-                </p>
-                <p className="text-sm">
-                  Skipped duplicates in file: <span className="font-semibold">{lastImportReport.duplicatesInImport}</span>
-                </p>
-                <p className="text-sm">
-                  Skipped invalid format: <span className="font-semibold">{lastImportReport.invalid}</span>
-                </p>
-                <p className="text-sm">
-                  Skipped already in list: <span className="font-semibold">{lastImportReport.existingSkipped}</span>
-                </p>
-                <p className="text-sm">
-                  Skipped suppressed: <span className="font-semibold">{lastImportReport.suppressedSkipped}</span>
-                </p>
-              </CardContent>
-            </Card>
+      {lastCleanupResult && (
+        <p className="inline-hint">
+          Cleanup: {lastCleanupResult.removed} removed ({lastCleanupResult.duplicatesRemoved} duplicates,{" "}
+          {lastCleanupResult.invalidRemoved} invalid)
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setLastCleanupResult(null)}>
+            Dismiss
+          </Button>
+        </p>
+      )}
+      {lastImportReport && (
+        <p className="inline-hint">
+          Import: {lastImportReport.imported} added, {lastImportReport.skipped} skipped
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setLastImportReport(null)}>
+            Dismiss
+          </Button>
+        </p>
+      )}
+
+      {contacts.length === 0 ? (
+        <PageEmpty
+          title="No contacts yet"
+          description="Add one person, or import a CSV from the list menu."
+        />
+      ) : filteredContacts.length === 0 ? (
+        <p className="inline-hint">No contacts match these filters.</p>
+      ) : (
+        <div className="flex flex-col">
+          <div className="mb-2 flex items-center gap-3 px-1">
+            <Checkbox
+              checked={allFilteredSelected ? true : someFilteredSelected ? "indeterminate" : false}
+              onCheckedChange={(checked) => toggleSelectAll(checked === true)}
+              aria-label="Select all contacts"
+            />
+            <span className="text-xs text-muted-foreground">
+              {filteredContacts.length} shown
+              {filteredContacts.length !== contacts.length ? ` of ${contacts.length}` : ""}
+            </span>
+          </div>
+          <PageList>
+            <PageListHeader>
+              <span className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1">Contact</span>
+              <span className="hidden w-28 shrink-0 sm:block">Status</span>
+              <span className="size-9 shrink-0" />
+            </PageListHeader>
+            {pagedContacts.map((contact) => {
+              const contactTags = tagsByEmail.get(normalizeEmail(contact.email)) ?? []
+              const otherLists = otherListCounts.get(normalizeEmail(contact.email)) ?? 0
+              const displayName = `${contact.firstName} ${contact.lastName}`.trim()
+              const customBits = selectedList.customFields
+                .map((field) => {
+                  const value = contact.customData[field.name]
+                  return value ? `${field.name}: ${value}` : null
+                })
+                .filter(Boolean)
+              const meta = [
+                displayName || null,
+                contactTags.length > 0 ? contactTags.join(", ") : null,
+                otherLists > 0 ? `also in ${otherLists} ${otherLists === 1 ? "list" : "lists"}` : null,
+                ...customBits,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+              return (
+                <PageRow key={contact.id}>
+                  <Checkbox
+                    checked={contact.id != null && selectedContactIds.includes(contact.id)}
+                    onCheckedChange={(checked) =>
+                      contact.id != null && toggleContactSelection(contact.id, checked === true)
+                    }
+                    aria-label={`Select ${contact.email}`}
+                  />
+                  <button type="button" className="list-row-button" onClick={() => openEditContact(contact)}>
+                    <span className="block truncate font-mono text-sm">{contact.email}</span>
+                    {meta ? <span className="block truncate text-sm text-muted-foreground">{meta}</span> : null}
+                  </button>
+                  <span className="hidden w-28 shrink-0 text-xs text-muted-foreground sm:block">
+                    {contact.unsubscribed ? "Unsubscribed" : "Subscribed"}
+                  </span>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" aria-label={`Actions for ${contact.email}`}>
+                        <MoreHorizontal className="size-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => openEditContact(contact)}>
+                        <Pencil className="size-4" />
+                        Edit
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => openTagDialog("add", [contact.email])}>
+                        Add tag
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => handleToggleUnsubscribe(contact)}>
+                        {contact.unsubscribed ? (
+                          <>
+                            <UserCheck className="size-4" />
+                            Re-subscribe
+                          </>
+                        ) : (
+                          <>
+                            <UserMinus className="size-4" />
+                            Unsubscribe
+                          </>
+                        )}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onClick={() => handleDeleteContact(contact.id!)}>
+                        <Trash2 className="size-4" />
+                        Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </PageRow>
+              )
+            })}
+          </PageList>
+          {filteredContacts.length > CONTACT_PAGE_SIZE && (
+            <div className="mt-3 flex items-center justify-between text-sm">
+              <span className="text-muted-foreground">
+                Page {contactPage} of {contactPageCount}
+              </span>
+              <div className="toolbar-actions">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={contactPage === 1}
+                  onClick={() => setContactPage((page) => Math.max(1, page - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={contactPage >= contactPageCount}
+                  onClick={() => setContactPage((page) => Math.min(contactPageCount, page + 1))}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
           )}
         </div>
       )}
 
-      {contacts.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-12">
-            <Download className="mb-4 size-12 text-muted-foreground/40" />
-            <CardTitle className="mb-2 text-base">No contacts yet</CardTitle>
-            <CardDescription>Add contacts manually or import from a CSV file</CardDescription>
-          </CardContent>
-        </Card>
-      ) : filteredContacts.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-12">
-            <CardTitle className="mb-2 text-base">No matching contacts</CardTitle>
-            <CardDescription>Try a different search or subscription filter.</CardDescription>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-10">
-                    <Checkbox
-                      checked={allFilteredSelected ? true : someFilteredSelected ? "indeterminate" : false}
-                      onCheckedChange={(checked) => toggleSelectAll(checked === true)}
-                      aria-label="Select all contacts"
-                    />
-                  </TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>First Name</TableHead>
-                  <TableHead>Last Name</TableHead>
-                  <TableHead>Tags</TableHead>
-                  {selectedList.customFields.map((f) => (
-                    <TableHead key={f.name}>{f.name}</TableHead>
-                  ))}
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pagedContacts.map((contact) => {
-                  const contactTags = tagsByEmail.get(normalizeEmail(contact.email)) ?? []
-                  const otherLists = otherListCounts.get(normalizeEmail(contact.email)) ?? 0
-                  return (
-                  <TableRow key={contact.id}>
-                    <TableCell>
-                      <Checkbox
-                        checked={contact.id != null && selectedContactIds.includes(contact.id)}
-                        onCheckedChange={(checked) => contact.id != null && toggleContactSelection(contact.id, checked === true)}
-                        aria-label={`Select ${contact.email}`}
-                      />
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span>{contact.email}</span>
-                        {otherLists > 0 && (
-                          <Badge variant="outline" className="text-xs font-sans">
-                            Also in {otherLists} {otherLists === 1 ? "list" : "lists"}
-                          </Badge>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>{contact.firstName}</TableCell>
-                    <TableCell>{contact.lastName}</TableCell>
-                    <TableCell>
-                      <div className="flex max-w-xs flex-wrap items-center gap-1">
-                        {contactTags.map((tag) => (
-                          <Badge key={tag} variant="outline" className="gap-1 pr-1 text-xs">
-                            {tag}
-                            <button
-                              type="button"
-                              aria-label={`Remove tag ${tag} from ${contact.email}`}
-                              className="rounded-full p-0.5 hover:bg-muted"
-                              onClick={() => void removeOneTag(contact.email, tag)}
-                            >
-                              <X className="size-3" />
-                            </button>
-                          </Badge>
-                        ))}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-6 px-2 text-xs"
-                          onClick={() => openTagDialog("add", [contact.email])}
-                        >
-                          Add tag
-                        </Button>
-                      </div>
-                    </TableCell>
-                    {selectedList.customFields.map((f) => (
-                      <TableCell key={f.name} className="text-xs">
-                        {contact.customData[f.name] || "-"}
-                      </TableCell>
-                    ))}
-                    <TableCell>
-                      {contact.unsubscribed ? (
-                        <Badge variant="destructive" className="text-xs">
-                          Unsubscribed
-                        </Badge>
-                      ) : (
-                        <Badge variant="secondary" className="bg-success/10 text-success text-xs">
-                          Active
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <TooltipProvider>
-                        <div className="flex items-center justify-end gap-1">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label={contact.unsubscribed ? "Re-subscribe contact" : "Unsubscribe contact"}
-                                onClick={() => handleToggleUnsubscribe(contact)}
-                              >
-                                {contact.unsubscribed ? (
-                                  <UserCheck className="size-4" />
-                                ) : (
-                                  <UserMinus className="size-4" />
-                                )}
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              {contact.unsubscribed ? "Re-subscribe" : "Unsubscribe"}
-                            </TooltipContent>
-                          </Tooltip>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Edit contact"
-                                onClick={() => openEditContact(contact)}
-                              >
-                                <Pencil className="size-4" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Edit contact</TooltipContent>
-                          </Tooltip>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Delete contact"
-                                onClick={() => handleDeleteContact(contact.id!)}
-                              >
-                                <Trash2 className="size-4 text-destructive" />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Delete contact</TooltipContent>
-                          </Tooltip>
-                        </div>
-                      </TooltipProvider>
-                    </TableCell>
-                  </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-            {filteredContacts.length > CONTACT_PAGE_SIZE && (
-              <div className="flex items-center justify-between border-t px-4 py-3 text-sm">
-                <span className="text-muted-foreground">
-                  Page {contactPage} of {contactPageCount} · {filteredContacts.length} contacts
-                </span>
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={contactPage === 1}
-                    onClick={() => setContactPage((page) => Math.max(1, page - 1))}
-                  >
-                    Previous
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={contactPage >= contactPageCount}
-                    onClick={() => setContactPage((page) => Math.min(contactPageCount, page + 1))}
-                  >
-                    Next
-                  </Button>
-                </div>
+      <Dialog open={listDialogOpen} onOpenChange={setListDialogOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{editingListId ? "Edit" : "New"} List</DialogTitle>
+            <DialogDescription>Name, description, and optional custom fields.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-2">
+            <div className="grid gap-2">
+              <Label htmlFor="detail-list-name">List Name *</Label>
+              <Input
+                id="detail-list-name"
+                placeholder="e.g. Subscribers"
+                value={listForm.name}
+                onChange={(e) => setListForm({ ...listForm, name: e.target.value })}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="detail-list-desc">Description</Label>
+              <Textarea
+                id="detail-list-desc"
+                placeholder="Optional"
+                rows={2}
+                value={listForm.description}
+                onChange={(e) => setListForm({ ...listForm, description: e.target.value })}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label>Custom Fields</Label>
+              <div className="flex flex-wrap gap-2">
+                {customFields.map((f) => (
+                  <Badge key={f.name} variant="secondary" className="gap-1 pr-1">
+                    {f.name} ({f.type})
+                    <button
+                      onClick={() => removeCustomField(f.name)}
+                      aria-label={`Remove custom field ${f.name}`}
+                      className="ml-1 rounded-full p-0.5 hover:bg-muted"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </Badge>
+                ))}
               </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+              <div className="flex items-center gap-2">
+                <Input
+                  placeholder="Field name"
+                  value={newFieldName}
+                  onChange={(e) => setNewFieldName(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && addCustomField()}
+                  className="flex-1"
+                />
+                <Select value={newFieldType} onValueChange={(v) => setNewFieldType(v as CustomField["type"])}>
+                  <SelectTrigger className="w-28">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="text">Text</SelectItem>
+                    <SelectItem value="number">Number</SelectItem>
+                    <SelectItem value="date">Date</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button variant="outline" size="sm" onClick={addCustomField}>
+                  Add
+                </Button>
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setListDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={handleSaveList}>{editingListId ? "Update" : "Create"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Add/Edit Contact Dialog */}
       <Dialog open={contactDialogOpen} onOpenChange={setContactDialogOpen}>
@@ -1700,6 +1671,6 @@ export function EmailListSection() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </Page>
   )
 }

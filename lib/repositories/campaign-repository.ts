@@ -1,6 +1,4 @@
-import { filterContactsBySegment, type SegmentCriteria } from "@/lib/audience"
-import { db, type Contact, type EmailList, type Newsletter, type Segment, type Sender, type SmtpConfig } from "@/lib/db"
-import { normalizeEmail } from "@/lib/email"
+import { db, type Contact, type EmailList, type Newsletter, type Sender, type SmtpConfig } from "@/lib/db"
 import { getSuppressedEmailSet } from "@/lib/repositories/suppression-repository"
 import { loadSendLogsByNewsletter } from "@/lib/repositories/send-log-repository"
 
@@ -52,63 +50,12 @@ export async function countUniqueActiveRecipients(listIds: number[]): Promise<nu
   return contacts.length
 }
 
-function segmentCriteria(segment: Segment): SegmentCriteria {
-  const op = segment.fieldCondition?.op
-  const fieldCondition =
-    segment.fieldCondition && segment.fieldCondition.name.trim() && (op === "equals" || op === "contains")
-      ? { name: segment.fieldCondition.name, op, value: segment.fieldCondition.value ?? "" }
-      : undefined
-  return {
-    listIds: Array.isArray(segment.listIds) ? segment.listIds : [],
-    tags: Array.isArray(segment.tags) ? segment.tags : [],
-    tagMatch: segment.tagMatch === "all" ? "all" : "any",
-    subscription: segment.subscription === "any" ? "any" : "subscribed",
-    fieldCondition,
-  }
+export async function resolveCampaignRecipients(listIds: number[]): Promise<Contact[]> {
+  return getUniqueActiveContacts(listIds)
 }
 
-export async function resolveCampaignRecipients(listIds: number[], segmentId: number | null): Promise<Contact[]> {
-  const contacts = await getUniqueActiveContacts(listIds)
-  if (segmentId == null) return contacts
-
-  const segment = await db.segments.get(segmentId)
-  if (!segment) return contacts
-
-  const criteria = segmentCriteria(segment)
-  const emails = contacts.map((contact) => normalizeEmail(contact.email))
-  const tagRows = emails.length > 0 ? await db.contactTags.where("email").anyOf(emails).toArray() : []
-  const tagsByEmail = new Map<string, string[]>()
-  for (const row of tagRows) {
-    const tags = tagsByEmail.get(row.email) ?? []
-    tags.push(row.tag)
-    tagsByEmail.set(row.email, tags)
-  }
-
-  const membership = new Map<string, number[]>()
-  if (criteria.listIds.length > 0 && emails.length > 0) {
-    const universe = new Set(listIds)
-    const rows = await db.contacts.where("email").anyOf(emails).toArray()
-    for (const row of rows) {
-      if (!universe.has(row.listId)) continue
-      const email = normalizeEmail(row.email)
-      const lists = membership.get(email) ?? []
-      if (!lists.includes(row.listId)) lists.push(row.listId)
-      membership.set(email, lists)
-    }
-  }
-
-  return filterContactsBySegment(
-    contacts.map((contact) => ({
-      ...contact,
-      membershipListIds: membership.get(normalizeEmail(contact.email)) ?? [contact.listId],
-    })),
-    tagsByEmail,
-    criteria,
-  )
-}
-
-export async function countCampaignRecipients(listIds: number[], segmentId: number | null): Promise<number> {
-  const contacts = await resolveCampaignRecipients(listIds, segmentId)
+export async function countCampaignRecipients(listIds: number[]): Promise<number> {
+  const contacts = await resolveCampaignRecipients(listIds)
   return contacts.length
 }
 
@@ -120,7 +67,6 @@ export async function saveCampaignDraft(input: {
   senderId: number | null
   listIds: number[]
   preheader?: string
-  segmentId?: number | null
   utmEnabled?: boolean
 }): Promise<number> {
   const core = {
@@ -136,7 +82,6 @@ export async function saveCampaignDraft(input: {
     await db.newsletters.update(input.id, {
       ...core,
       preheader: input.preheader !== undefined ? input.preheader : (existing?.preheader ?? ""),
-      segmentId: input.segmentId !== undefined ? input.segmentId : (existing?.segmentId ?? null),
       utmEnabled: input.utmEnabled !== undefined ? input.utmEnabled : (existing?.utmEnabled ?? false),
     })
     return input.id
@@ -145,7 +90,6 @@ export async function saveCampaignDraft(input: {
   const id = await db.newsletters.add({
     ...core,
     preheader: input.preheader ?? "",
-    segmentId: input.segmentId ?? null,
     utmEnabled: input.utmEnabled ?? false,
     status: "draft",
     sentAt: null,
