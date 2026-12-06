@@ -84,12 +84,14 @@ export function SmtpConfigSection() {
   const [form, setForm] = useState(emptyConfig)
   const [testing, setTesting] = useState(false)
   const [connectingResend, setConnectingResend] = useState(false)
-  const [resendConnected, setResendConnected] = useState(false)
+  const [resendConnected, setResendConnected] = useState(() =>
+    typeof window !== "undefined" ? readResendSession() != null : false,
+  )
   const [showAdvanced, setShowAdvanced] = useState(false)
 
-  useEffect(() => {
+  function refreshResendConnected() {
     setResendConnected(readResendSession() != null)
-  }, [dialogOpen])
+  }
 
   const loadConfigsQuery = useCallback(async () => {
     return db.smtpConfigs.orderBy("createdAt").reverse().toArray()
@@ -109,6 +111,7 @@ export function SmtpConfigSection() {
     setEditingId(null)
     setForm(emptyConfig)
     setShowAdvanced(false)
+    refreshResendConnected()
     setDialogOpen(true)
   }
 
@@ -125,6 +128,7 @@ export function SmtpConfigSection() {
     setEditingId(null)
     setForm(resendPreset)
     setShowAdvanced(false)
+    refreshResendConnected()
     setDialogOpen(true)
   }
 
@@ -141,6 +145,7 @@ export function SmtpConfigSection() {
       maxConnections: config.maxConnections ?? 5,
     })
     setShowAdvanced((config.delayMs ?? 0) > 0 || (config.maxConnections ?? 5) !== 5)
+    refreshResendConnected()
     setDialogOpen(true)
   }
 

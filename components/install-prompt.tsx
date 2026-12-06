@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
 import { ArrowDownToLine, Share, X } from "lucide-react"
 import { BismuthMark } from "@/components/bismuth-mark"
 import { Button } from "@/components/ui/button"
@@ -19,19 +19,41 @@ type InstallPromptProps = {
   className?: string
 }
 
+function useIsClient() {
+  return useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  )
+}
+
+function useIsStandalone() {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      const media = window.matchMedia("(display-mode: standalone)")
+      media.addEventListener("change", onStoreChange)
+      window.addEventListener("appinstalled", onStoreChange)
+      return () => {
+        media.removeEventListener("change", onStoreChange)
+        window.removeEventListener("appinstalled", onStoreChange)
+      }
+    },
+    () => isStandaloneDisplay(),
+    () => false,
+  )
+}
+
 function useInstallAvailability() {
+  const ready = useIsClient()
+  const standalone = useIsStandalone()
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(null)
   const [iosHint, setIosHint] = useState(false)
   const [bannerOpen, setBannerOpen] = useState(false)
-  const [installed, setInstalled] = useState(false)
-  const [ready, setReady] = useState(false)
+  const [justInstalled, setJustInstalled] = useState(false)
+  const installed = standalone || justInstalled
 
   useEffect(() => {
-    setReady(true)
-    if (isStandaloneDisplay()) {
-      setInstalled(true)
-      return
-    }
+    if (standalone) return
 
     const onBeforeInstall = (event: Event) => {
       event.preventDefault()
@@ -40,7 +62,7 @@ function useInstallAvailability() {
     }
 
     const onInstalled = () => {
-      setInstalled(true)
+      setJustInstalled(true)
       setBannerOpen(false)
       setDeferred(null)
     }
@@ -72,7 +94,7 @@ function useInstallAvailability() {
       window.removeEventListener("appinstalled", onInstalled)
       window.removeEventListener("bismuth-show-install", onShowInstall)
     }
-  }, [])
+  }, [standalone])
 
   const dismiss = useCallback(() => {
     dismissInstallPrompt()
@@ -86,7 +108,7 @@ function useInstallAvailability() {
     setDeferred(null)
     if (choice.outcome === "accepted") {
       setBannerOpen(false)
-      setInstalled(true)
+      setJustInstalled(true)
     } else {
       dismiss()
     }

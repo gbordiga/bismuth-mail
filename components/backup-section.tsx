@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useRef } from "react"
+import { useState, useRef } from "react"
 import { db } from "@/lib/db"
 import {
   collectBackup,
@@ -34,14 +34,9 @@ export function BackupSection() {
   const [importing, setImporting] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [importSummary, setImportSummary] = useState<BackupData | null>(null)
-  const [warnOnClose, setWarnOnClose] = useState(false)
-  const [backupStale, setBackupStale] = useState(false)
+  const [warnOnClose, setWarnOnClose] = useState(() => isBackupWarnOnCloseEnabled())
+  const [backupStale, setBackupStale] = useState(() => needsBackupPrompt())
   const fileRef = useRef<HTMLInputElement>(null)
-
-  useEffect(() => {
-    setWarnOnClose(isBackupWarnOnCloseEnabled())
-    setBackupStale(needsBackupPrompt())
-  }, [])
 
   function handleWarnOnCloseChange(enabled: boolean) {
     setBackupWarnOnClose(enabled)
