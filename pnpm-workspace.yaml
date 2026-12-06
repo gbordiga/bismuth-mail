@@ -18,3 +18,8 @@ overrides:
   source-map-js: 1.2.2
   undici@^7.0.0: 7.30.1
   undici@^8.0.0: 8.12.2
+  tar@^7: 8.1.3
+  minimatch@^9: 11.0.10
+  minimatch@^10: 11.0.10
+  # asar 3 and rimraf 2 still call the glob 7 callback API; the shim delegates to glob 14.0.7.
+  glob@^7: file:vendor/glob-7-compat

@@ -1,0 +1,11 @@
+{
+  "name": "glob",
+  "version": "14.0.7",
+  "private": true,
+  "description": "glob 7 callback surface over the patched glob 14.0.7, for @electron/asar and rimraf 2.",
+  "main": "index.js",
+  "license": "ISC",
+  "dependencies": {
+    "@isaacs/glob-real": "npm:glob@14.0.7"
+  }
+}
