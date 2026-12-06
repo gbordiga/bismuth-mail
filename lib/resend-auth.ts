@@ -36,25 +36,55 @@ export async function codeChallenge(verifier: string): Promise<string> {
   return base64url(new Uint8Array(digest))
 }
 
-export function readResendSession(): ResendSession | null {
-  if (typeof window === "undefined") return null
-  const raw = window.localStorage.getItem(STORAGE_KEY)
-  if (!raw) return null
-  try {
-    const parsed = JSON.parse(raw) as ResendSession
-    if (!parsed.accessToken || !parsed.refreshToken || !parsed.clientId) return null
-    return parsed
-  } catch {
-    return null
+const LEGACY_KEY = STORAGE_KEY
+let legacyMigrated = false
+
+async function migrateLegacySession() {
+  if (legacyMigrated || typeof window === "undefined") return
+  const raw = window.localStorage.getItem(LEGACY_KEY)
+  if (!raw) {
+    legacyMigrated = true
+    return
   }
+  let parsed: Partial<ResendSession>
+  try {
+    parsed = JSON.parse(raw) as Partial<ResendSession>
+  } catch {
+    window.localStorage.removeItem(LEGACY_KEY)
+    legacyMigrated = true
+    return
+  }
+  if (!parsed.accessToken || !parsed.clientId) {
+    window.localStorage.removeItem(LEGACY_KEY)
+    legacyMigrated = true
+    return
+  }
+  await desktopBridge().invoke("resend:session-write", {
+    accessToken: parsed.accessToken,
+    refreshToken: typeof parsed.refreshToken === "string" ? parsed.refreshToken : "",
+    expiresAt: typeof parsed.expiresAt === "number" ? parsed.expiresAt : 0,
+    clientId: parsed.clientId,
+  })
+  window.localStorage.removeItem(LEGACY_KEY)
+  legacyMigrated = true
 }
 
-export function writeResendSession(session: ResendSession) {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session))
+export async function readResendSession(): Promise<ResendSession | null> {
+  await migrateLegacySession()
+  const session = (await desktopBridge().invoke("resend:session-read")) as ResendSession | null
+  if (!session?.accessToken || !session.clientId) return null
+  return session
 }
 
-export function clearResendSession() {
-  window.localStorage.removeItem(STORAGE_KEY)
+export async function writeResendSession(session: ResendSession): Promise<{ persisted: boolean }> {
+  const result = (await desktopBridge().invoke("resend:session-write", session)) as { persisted?: boolean }
+  return { persisted: result?.persisted === true }
+}
+
+export async function clearResendSession() {
+  if (typeof window !== "undefined") window.localStorage.removeItem(LEGACY_KEY)
+  legacyMigrated = true
+  await desktopBridge().invoke("resend:session-clear")
 }
 
 export function writeResendPkce(pkce: ResendPkce) {
@@ -105,7 +135,7 @@ export async function startResendConnect() {
   if (!data.ok || !data.accessToken || !data.clientId) {
     throw new Error(data.error || "Could not connect Resend")
   }
-  writeResendSession({
+  const saved = await writeResendSession({
     accessToken: data.accessToken,
     refreshToken: data.refreshToken || "",
     expiresAt: Date.now() + Number(data.expiresIn ?? 3600) * 1000,
@@ -125,10 +155,11 @@ export async function startResendConnect() {
       createdAt: new Date(),
     })
   }
+  return saved
 }
 
 export async function ensureResendAccessToken(): Promise<string | null> {
-  const session = readResendSession()
+  const session = await readResendSession()
   if (!session) return null
   if (session.expiresAt > Date.now() + 30_000) return session.accessToken
 
@@ -143,7 +174,7 @@ export async function ensureResendAccessToken(): Promise<string | null> {
   })
   const data = await res.json()
   if (!res.ok || !data.accessToken) {
-    clearResendSession()
+    await clearResendSession()
     return null
   }
   const next: ResendSession = {
@@ -152,6 +183,6 @@ export async function ensureResendAccessToken(): Promise<string | null> {
     expiresAt: Date.now() + Number(data.expiresIn ?? 3600) * 1000,
     clientId: session.clientId,
   }
-  writeResendSession(next)
+  await writeResendSession(next)
   return next.accessToken
 }

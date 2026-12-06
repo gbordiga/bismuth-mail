@@ -85,14 +85,30 @@ export function SmtpConfigSection() {
   const [form, setForm] = useState(emptyConfig)
   const [testing, setTesting] = useState(false)
   const [connectingResend, setConnectingResend] = useState(false)
-  const [resendConnected, setResendConnected] = useState(() =>
-    typeof window !== "undefined" ? readResendSession() != null : false,
-  )
+  const [resendConnected, setResendConnected] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
 
-  function refreshResendConnected() {
-    setResendConnected(readResendSession() != null)
+  async function refreshResendConnected() {
+    try {
+      setResendConnected((await readResendSession()) != null)
+    } catch {
+      setResendConnected(false)
+    }
   }
+
+  useEffect(() => {
+    let cancelled = false
+    void readResendSession()
+      .then((session) => {
+        if (!cancelled) setResendConnected(session != null)
+      })
+      .catch(() => {
+        if (!cancelled) setResendConnected(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const loadConfigsQuery = useCallback(async () => {
     return db.smtpConfigs.orderBy("createdAt").reverse().toArray()
@@ -208,9 +224,12 @@ export function SmtpConfigSection() {
   async function handleConnectResend() {
     setConnectingResend(true)
     try {
-      await startResendConnect()
-      refreshResendConnected()
+      const saved = await startResendConnect()
+      await refreshResendConnected()
       loadConfigs()
+      if (!saved.persisted) {
+        toast.warning("Resend is connected until you quit. This system has no keychain, so the login was not saved.")
+      }
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Could not connect Resend")
     } finally {
@@ -218,8 +237,8 @@ export function SmtpConfigSection() {
     }
   }
 
-  function handleDisconnectResend() {
-    clearResendSession()
+  async function handleDisconnectResend() {
+    await clearResendSession()
     setResendConnected(false)
     toast.success("Resend disconnected")
   }
@@ -229,7 +248,7 @@ export function SmtpConfigSection() {
     try {
       if (resendForm) {
         const typedKey = form.password.trim()
-        const token = typedKey || (readResendSession() ? await ensureResendAccessToken() : "")
+        const token = typedKey || (await ensureResendAccessToken()) || ""
         if (!token) {
           toast.error("Connect Resend or paste an API key first")
           return

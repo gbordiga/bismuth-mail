@@ -10,6 +10,7 @@ import {
   writeLatestBackup,
 } from "./ipc/backup"
 import { connectResend } from "./ipc/resend-connect"
+import { clearResendSessionFile, readResendSessionFile, writeResendSessionFile } from "./ipc/resend-session"
 import { registerUpdater } from "./ipc/updater"
 
 let mainWindow: BrowserWindow | null = null
@@ -69,6 +70,9 @@ function registerIpc() {
   ipcMain.handle("http:call", (_event, input: HttpCall) => dispatchHttp(input))
   ipcMain.handle("send:abort", () => abortSend())
   ipcMain.handle("resend:connect", () => connectResend())
+  ipcMain.handle("resend:session-read", () => readResendSessionFile())
+  ipcMain.handle("resend:session-write", (_event, payload: unknown) => writeResendSessionFile(payload))
+  ipcMain.handle("resend:session-clear", () => clearResendSessionFile())
   ipcMain.handle("backup:settings", () => getBackupSettings())
   ipcMain.handle("backup:pick", () => pickBackupFolder())
   ipcMain.handle("backup:clear", () => clearBackupFolder())

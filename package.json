@@ -1,6 +1,6 @@
 {
   "name": "bismuth-mail",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "packageManager": "pnpm@10.29.1",
   "main": "./out/main/index.js",
   "scripts": {

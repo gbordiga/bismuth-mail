@@ -1,4 +1,13 @@
 versions:
+  - version: 0.8.1
+    date: 2026-12-06
+    changes:
+      - type: fixed
+        items:
+          - Linux .deb builds set a package maintainer so the release can publish
+          - Resend OAuth tokens are encrypted with the system keychain instead of localStorage
+          - Transitive tar, minimatch, and glob are pinned to patched versions
+
   - version: 0.8.0
     date: 2026-12-06
     changes:

@@ -2,7 +2,7 @@
 
 Desktop email campaign app. Configure delivery (SMTP or Resend), manage lists, compose with a block editor, and send from this computer — data stays in IndexedDB.
 
-**Version:** 0.8.0
+**Version:** 0.8.1
 
 ![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron)
 ![React](https://img.shields.io/badge/React-19-61dafb?logo=react)
