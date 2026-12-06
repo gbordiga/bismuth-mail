@@ -15,6 +15,7 @@ import {
 import { formatBatchRequestError, serializeUnknownError } from "@/lib/send-error"
 import { ensureResendAccessToken } from "@/lib/resend-auth"
 import { toast } from "sonner"
+import { desktopFetch } from "@/lib/desktop"
 
 export interface SendProgress {
   total: number
@@ -125,7 +126,7 @@ export function SendingProvider({ children }: { children: ReactNode }) {
     }
     if (resendHost) {
       try {
-        const testRes = await fetch("/api/resend/test", {
+        const testRes = await desktopFetch("/api/resend/test", {
           method: "POST",
           headers: { Authorization: `Bearer ${resendToken}` },
         })
@@ -147,7 +148,7 @@ export function SendingProvider({ children }: { children: ReactNode }) {
     } else try {
       const testController = new AbortController()
       abortControllerRef.current = testController
-      const testRes = await fetch("/api/smtp/test", {
+      const testRes = await desktopFetch("/api/smtp/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: testController.signal,
@@ -279,7 +280,7 @@ export function SendingProvider({ children }: { children: ReactNode }) {
         const resendToken = useResendApi
           ? (await ensureResendAccessToken()) || smtpConfig.password.trim()
           : ""
-        const res = await fetch(useResendApi ? "/api/resend/send-batch" : "/api/smtp/send-batch", {
+        const res = await desktopFetch(useResendApi ? "/api/resend/send-batch" : "/api/smtp/send-batch", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",

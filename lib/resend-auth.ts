@@ -1,3 +1,6 @@
+import { db } from "@/lib/db"
+import { desktopBridge, desktopFetch } from "@/lib/desktop"
+import type { ResendConnectResult } from "@/lib/desktop"
 const STORAGE_KEY = "bismuth-resend-oauth"
 const PKCE_KEY = "bismuth-resend-pkce"
 const CLIENT_KEY = "bismuth-resend-client"
@@ -86,7 +89,7 @@ export async function resendClientId(redirectUri: string): Promise<string> {
       window.localStorage.removeItem(CLIENT_KEY)
     }
   }
-  const res = await fetch("/api/resend/register", {
+  const res = await desktopFetch("/api/resend/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ redirectUri }),
@@ -98,20 +101,30 @@ export async function resendClientId(redirectUri: string): Promise<string> {
 }
 
 export async function startResendConnect() {
-  const redirectUri = resendRedirectUri()
-  const clientId = await resendClientId(redirectUri)
-  const verifier = randomToken(64)
-  const state = randomToken(24)
-  writeResendPkce({ verifier, state, redirectUri, clientId })
-  const url = new URL("https://api.resend.com/oauth/authorize")
-  url.searchParams.set("client_id", clientId)
-  url.searchParams.set("response_type", "code")
-  url.searchParams.set("redirect_uri", redirectUri)
-  url.searchParams.set("scope", "emails:send")
-  url.searchParams.set("state", state)
-  url.searchParams.set("code_challenge", await codeChallenge(verifier))
-  url.searchParams.set("code_challenge_method", "S256")
-  window.location.assign(url.toString())
+  const data = (await desktopBridge().invoke("resend:connect")) as ResendConnectResult
+  if (!data.ok || !data.accessToken || !data.clientId) {
+    throw new Error(data.error || "Could not connect Resend")
+  }
+  writeResendSession({
+    accessToken: data.accessToken,
+    refreshToken: data.refreshToken || "",
+    expiresAt: Date.now() + Number(data.expiresIn ?? 3600) * 1000,
+    clientId: data.clientId,
+  })
+  const existing = await db.smtpConfigs.filter((item) => item.host === "smtp.resend.com").first()
+  if (!existing) {
+    await db.smtpConfigs.add({
+      name: "Resend",
+      host: "smtp.resend.com",
+      port: 465,
+      secure: true,
+      username: "resend",
+      password: "",
+      delayMs: 0,
+      maxConnections: 2,
+      createdAt: new Date(),
+    })
+  }
 }
 
 export async function ensureResendAccessToken(): Promise<string | null> {
@@ -119,7 +132,7 @@ export async function ensureResendAccessToken(): Promise<string | null> {
   if (!session) return null
   if (session.expiresAt > Date.now() + 30_000) return session.accessToken
 
-  const res = await fetch("/api/resend/token", {
+  const res = await desktopFetch("/api/resend/token", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

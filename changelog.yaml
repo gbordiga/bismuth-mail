@@ -1,4 +1,19 @@
 versions:
+  - version: 0.8.0
+    date: 2026-12-06
+    changes:
+      - type: added
+        items:
+          - Desktop app on Electron, with SMTP and Resend running in the local process
+          - Folder backup with optional autosave, including cloud-synced folders
+          - GitHub Releases auto-update for installed builds
+      - type: changed
+        items:
+          - The interface is no longer a hosted Next.js site
+      - type: removed
+        items:
+          - Public send API routes, the PWA shell, and Google Drive OAuth
+
   - version: 0.7.1
     date: 2026-12-06
     changes:

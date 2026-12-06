@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, useSyncExternalStore } from "react"
-import Link from "next/link"
+import { Link } from "@/components/router-compat"
 import { liveQuery } from "dexie"
 import { db } from "@/lib/db"
 import { Check, Mail, PenLine, Send, Server, Users, X, type LucideIcon } from "lucide-react"

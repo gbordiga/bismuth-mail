@@ -1,8 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback, useRef, type ReactNode } from "react"
-import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { Link, useRouter } from "@/components/router-compat"
 import { liveQuery } from "dexie"
 import { useDbQuery } from "@/hooks/use-db-table"
 import { db, type Newsletter, type Sender, type EmailList, type Contact, type Template } from "@/lib/db"
@@ -602,7 +601,6 @@ function BlockEditor({
                 {parseDataUrl(block.content) ? (
                   <div className="grid gap-2">
                     <div className="overflow-hidden rounded-md border bg-muted/30">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={block.content}
                         alt={block.props.alt || block.props.filename || "Uploaded image"}

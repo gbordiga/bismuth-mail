@@ -1,31 +1,27 @@
 # Architecture
 
-Bismuth Mail is a Next.js App Router app: the **browser owns the product data**, and the **server only delivers mail** (plus small helpers for changelog and optional OAuth).
+Bismuth Mail is a desktop app. The window owns the product data in IndexedDB, and the Electron main process delivers mail and writes folder backups.
 
 ## Layers
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│  Browser (React)                                        │
-│  IndexedDB via Dexie  ·  SendingProvider  ·  UI          │
+│  Renderer (React + IndexedDB)                           │
 └───────────────────────────┬─────────────────────────────┘
-                            │ fetch JSON
+                            │ IPC
 ┌───────────────────────────▼─────────────────────────────┐
-│  Next.js API routes                                     │
-│  /api/smtp/*  ·  /api/resend/*  ·  /api/google/*        │
-│  /api/changelog                                         │
-└───────────────────────────┬─────────────────────────────┘
-                            │
-              SMTP (Nodemailer)  or  Resend HTTP API
+│  Electron main                                          │
+│  Nodemailer · Resend HTTP · folder backup · updater     │
+└─────────────────────────────────────────────────────────┘
 ```
 
 | Concern | Where |
 | ------- | ----- |
 | Contacts, lists, campaigns, logs, tags, templates, suppressions | IndexedDB (`lib/db.ts`) |
-| SMTP verify / batch send | `app/api/smtp/*` |
-| Resend OAuth + batch send | `app/api/resend/*` + `lib/resend-auth.ts` (tokens in `localStorage`) |
-| Google Drive OAuth (dev) | `app/api/google/token` + `lib/google-auth.ts` |
-| Release notes | `changelog.yaml` → `GET /api/changelog` |
+| SMTP verify / batch send | Electron IPC → `lib/mail/smtp-*` (Nodemailer) |
+| Resend OAuth + batch send | Loopback OAuth in the main process + `lib/mail/resend-*` |
+| Folder backup | Main-process `fs` into a folder the operator chooses |
+| Release notes | `changelog.yaml` bundled beside the app |
 
 There is **no** server-side database for subscribers or campaign content.
 
@@ -93,14 +89,12 @@ Payload shapes are validated with Zod (`lib/validations.ts`).
 
 - Dexie mutations mark backup state dirty (`lib/backup-state.ts`)
 - Manual export/import and sidebar quick export (`components/backup-section.tsx`, `components/sidebar-backup-button.tsx`)
-- Google Drive connect / rolling `bismuth-mail-latest.json` / autosave: **only when `NODE_ENV === "development"`** (`isGoogleDriveExperimentalEnabled`)
+- Optional folder autosave writes `bismuth-mail-latest.json` through the main process
 
-## PWA
+## Updates
 
-- `app/manifest.ts`, icons under `public/icons/`, `public/sw.js`
-- Registration via `components/pwa-register.tsx` (skipped in `next dev`)
-- Install prompt: `components/install-prompt.tsx`
+Installed builds check GitHub Releases through `electron-updater`. `pnpm dev` does not.
 
 ## Security model
 
-The server is a **mail proxy**, not a multi-tenant backend. Credentials and contact data leave the browser only for the send/test APIs you invoke. Deploy behind HTTPS and access control if anyone untrusted can reach the host.
+Mail leaves the machine only when the operator sends. There is no public send API. SMTP passwords and Resend tokens stay in local storage on this computer.

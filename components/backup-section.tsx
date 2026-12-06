@@ -10,27 +10,13 @@ import {
   setBackupWarnOnClose,
 } from "@/lib/backup-export"
 import { normalizeBackup, prepareRestorePayload, type BackupData } from "@/lib/backup"
-import {
-  clearGoogleSession,
-  isGoogleDriveAutosaveEnabled,
-  isGoogleDriveExperimentalEnabled,
-  isGoogleOAuthConfigured,
-  readGoogleSession,
-  setGoogleDriveAutosaveEnabled,
-  startGoogleConnect,
-  type GoogleSession,
-} from "@/lib/google-auth"
-import {
-  downloadBackupFromDrive,
-  getDriveLatestBackupMeta,
-  uploadBackupToDrive,
-  type DriveBackupMeta,
-} from "@/lib/google-drive-backup"
+import { desktopBridge } from "@/lib/desktop"
+import { LATEST_BACKUP_NAME, type FolderBackupSettings } from "@/lib/folder-backup"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Cloud, Download, Upload, AlertTriangle, Info, Loader2, Unplug } from "lucide-react"
+import { Download, FolderOpen, Upload, AlertTriangle, Info, Loader2 } from "lucide-react"
 import {
   Dialog,
   DialogContent,
@@ -52,94 +38,84 @@ export function BackupSection() {
   const [importSummary, setImportSummary] = useState<BackupData | null>(null)
   const [warnOnClose, setWarnOnClose] = useState(() => isBackupWarnOnCloseEnabled())
   const [backupStale, setBackupStale] = useState(() => needsBackupPrompt())
-  const [googleSession, setGoogleSession] = useState<GoogleSession | null>(() => readGoogleSession())
-  const [googleAutosave, setGoogleAutosave] = useState(() => isGoogleDriveAutosaveEnabled())
-  const [googleBusy, setGoogleBusy] = useState<"connect" | "upload" | "restore" | null>(null)
-  const [driveMeta, setDriveMeta] = useState<DriveBackupMeta | null>(null)
-  const [driveMetaLoaded, setDriveMetaLoaded] = useState(false)
+  const [folderSettings, setFolderSettings] = useState<FolderBackupSettings | null>(null)
+  const [folderBusy, setFolderBusy] = useState<"pick" | "write" | "read" | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const googleExperimental = isGoogleDriveExperimentalEnabled()
-  const googleConfigured = isGoogleOAuthConfigured()
 
   function handleWarnOnCloseChange(enabled: boolean) {
     setBackupWarnOnClose(enabled)
     setWarnOnClose(enabled)
   }
 
-  function handleGoogleAutosaveChange(enabled: boolean) {
-    setGoogleDriveAutosaveEnabled(enabled)
-    setGoogleAutosave(enabled)
-  }
+  useEffect(() => {
+    void desktopBridge()
+      .invoke("backup:settings")
+      .then((settings) => setFolderSettings(settings as FolderBackupSettings))
+      .catch(() => setFolderSettings({ folder: null, autosave: false, latestName: LATEST_BACKUP_NAME }))
+  }, [])
 
-  async function handleConnectGoogle() {
-    setGoogleBusy("connect")
+  async function handlePickFolder() {
+    setFolderBusy("pick")
     try {
-      await startGoogleConnect()
+      const settings = (await desktopBridge().invoke("backup:pick")) as FolderBackupSettings
+      setFolderSettings(settings)
+      if (settings.folder) toast.success("Backup folder saved")
     } catch (err) {
-      setGoogleBusy(null)
-      toast.error(err instanceof Error ? err.message : "Could not start Google connect")
-    }
-  }
-
-  function handleDisconnectGoogle() {
-    clearGoogleSession()
-    setGoogleSession(null)
-    setDriveMeta(null)
-    setDriveMetaLoaded(false)
-    setGoogleDriveAutosaveEnabled(false)
-    setGoogleAutosave(false)
-    toast.success("Google Drive disconnected")
-  }
-
-  async function handleUploadToDrive() {
-    setGoogleBusy("upload")
-    try {
-      const meta = await uploadBackupToDrive()
-      setDriveMeta(meta)
-      setDriveMetaLoaded(true)
-      setBackupStale(false)
-      toast.success("Backup saved to Google Drive")
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Drive upload failed")
+      toast.error(err instanceof Error ? err.message : "Could not choose a folder")
     } finally {
-      setGoogleBusy(null)
+      setFolderBusy(null)
     }
   }
 
-  async function handleRestoreFromDrive() {
-    setGoogleBusy("restore")
+  async function handleClearFolder() {
+    const settings = (await desktopBridge().invoke("backup:clear")) as FolderBackupSettings
+    setFolderSettings(settings)
+  }
+
+  async function handleFolderAutosave(enabled: boolean) {
     try {
-      const data = await downloadBackupFromDrive()
-      setImportSummary({
-        ...data,
-        payload: prepareRestorePayload(data.payload),
-      })
+      const settings = (await desktopBridge().invoke("backup:autosave", { enabled })) as FolderBackupSettings
+      setFolderSettings(settings)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Choose a backup folder first")
+    }
+  }
+
+  async function handleWriteFolder() {
+    setFolderBusy("write")
+    try {
+      const json = JSON.stringify(await collectBackup())
+      await desktopBridge().invoke("backup:write", { json })
+      setBackupStale(false)
+      toast.success(`Saved ${LATEST_BACKUP_NAME}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not write the folder backup")
+    } finally {
+      setFolderBusy(null)
+    }
+  }
+
+  async function handleReadFolder() {
+    setFolderBusy("read")
+    try {
+      const result = (await desktopBridge().invoke("backup:read")) as { json: string | null }
+      if (!result.json) {
+        toast.error("No folder backup yet")
+        return
+      }
+      const data = normalizeBackup(JSON.parse(result.json))
+      if (!data) {
+        toast.error("Backup file is not valid")
+        return
+      }
+      setImportSummary({ ...data, payload: prepareRestorePayload(data.payload) })
       setConfirmOpen(true)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not load Drive backup")
+      toast.error(err instanceof Error ? err.message : "Could not read the folder backup")
     } finally {
-      setGoogleBusy(null)
+      setFolderBusy(null)
     }
   }
-
-  useEffect(() => {
-    if (!googleSession || driveMetaLoaded) return
-    let cancelled = false
-    void (async () => {
-      try {
-        const meta = await getDriveLatestBackupMeta()
-        if (!cancelled) {
-          setDriveMeta(meta)
-          setDriveMetaLoaded(true)
-        }
-      } catch {
-        if (!cancelled) setDriveMetaLoaded(true)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [googleSession, driveMetaLoaded])
 
   async function handleExport() {
     setExporting(true)
@@ -327,114 +303,64 @@ export function BackupSection() {
         </Card>
       </div>
 
-      {googleExperimental ? (
-        <Card className="compact-card shadow-none">
-          <CardContent className="settings-section gap-4">
-            <div className="flex items-start justify-between gap-4">
-              <div className="grid gap-1">
-                <div className="flex items-center gap-2">
-                  <Cloud className="size-4 text-muted-foreground" aria-hidden />
-                  <Label className="settings-section-title">Google Drive</Label>
-                  <Badge variant="outline">Experimental</Badge>
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  Dev-only: connect Google to keep a rolling backup in a{" "}
-                  <span className="text-foreground">Bismuth Mail</span> folder on Drive. Not available in production
-                  builds.
-                </p>
-                {!googleConfigured && (
-                  <p className="text-sm text-warning-foreground">
-                    Set <code className="text-xs">NEXT_PUBLIC_GOOGLE_CLIENT_ID</code> and{" "}
-                    <code className="text-xs">GOOGLE_CLIENT_SECRET</code> to enable connect.
-                  </p>
-                )}
-                {googleSession && (
-                  <p className="text-sm text-muted-foreground">
-                    Connected as{" "}
-                    <span className="text-foreground">
-                      {googleSession.email || googleSession.name || "Google account"}
-                    </span>
-                    {driveMeta?.modifiedTime
-                      ? ` · last Drive backup ${new Date(driveMeta.modifiedTime).toLocaleString()}`
-                      : driveMetaLoaded
-                        ? " · no Drive backup yet"
-                        : ""}
-                  </p>
-                )}
+      <Card className="compact-card shadow-none">
+        <CardContent className="settings-section gap-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="grid gap-1">
+              <div className="flex items-center gap-2">
+                <FolderOpen className="size-4 text-muted-foreground" aria-hidden />
+                <Label className="settings-section-title">Folder backup</Label>
               </div>
-              {googleSession ? (
-                <Button variant="outline" size="sm" onClick={handleDisconnectGoogle}>
-                  <Unplug className="size-3.5" />
-                  Disconnect
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  onClick={() => void handleConnectGoogle()}
-                  disabled={!googleConfigured || googleBusy === "connect"}
-                >
-                  {googleBusy === "connect" ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : (
-                    <Cloud className="size-3.5" />
-                  )}
-                  Connect Google
-                </Button>
-              )}
+              <p className="text-sm text-muted-foreground">
+                Write <code className="text-xs">{LATEST_BACKUP_NAME}</code> into a folder you choose. Point it at a
+                Drive, iCloud, or Dropbox folder if you want that client to sync the file.
+              </p>
+              <p className="truncate text-sm text-muted-foreground">
+                {folderSettings?.folder ?? "No folder selected"}
+              </p>
             </div>
-
-            {googleSession && (
-              <div className="flex flex-col gap-4 border-t pt-4">
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void handleUploadToDrive()}
-                    disabled={googleBusy === "upload"}
-                  >
-                    {googleBusy === "upload" ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <Cloud className="size-3.5" />
-                    )}
-                    Backup now
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void handleRestoreFromDrive()}
-                    disabled={googleBusy === "restore" || (driveMetaLoaded && !driveMeta)}
-                  >
-                    {googleBusy === "restore" ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="size-3.5" />
-                    )}
-                    Restore from Drive
-                  </Button>
-                </div>
-                <div className="flex items-start justify-between gap-4">
-                  <div className="grid gap-1">
-                    <Label htmlFor="google-drive-autosave" className="text-sm font-medium">
-                      Auto-save to Drive
-                    </Label>
-                    <p className="text-sm text-muted-foreground">
-                      After local changes, wait ~45s then update{" "}
-                      <code className="text-xs">bismuth-mail-latest.json</code> on Drive.
-                    </p>
-                  </div>
-                  <Switch
-                    id="google-drive-autosave"
-                    checked={googleAutosave}
-                    onCheckedChange={handleGoogleAutosaveChange}
-                    aria-label="Auto-save backups to Google Drive"
-                  />
-                </div>
+            <div className="flex gap-2">
+              {folderSettings?.folder ? (
+                <Button variant="outline" size="sm" onClick={() => void handleClearFolder()}>
+                  Clear
+                </Button>
+              ) : null}
+              <Button size="sm" onClick={() => void handlePickFolder()} disabled={folderBusy === "pick"}>
+                {folderBusy === "pick" ? <Loader2 className="size-3.5 animate-spin" /> : <FolderOpen className="size-3.5" />}
+                Choose folder
+              </Button>
+            </div>
+          </div>
+          {folderSettings?.folder ? (
+            <div className="flex flex-col gap-4 border-t pt-4">
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" onClick={() => void handleWriteFolder()} disabled={folderBusy === "write"}>
+                  {folderBusy === "write" ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+                  Backup now
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => void handleReadFolder()} disabled={folderBusy === "read"}>
+                  {folderBusy === "read" ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+                  Restore from folder
+                </Button>
               </div>
-            )}
-          </CardContent>
-        </Card>
-      ) : null}
+              <div className="flex items-start justify-between gap-4">
+                <div className="grid gap-1">
+                  <Label htmlFor="folder-autosave" className="text-sm font-medium">
+                    Auto-save to folder
+                  </Label>
+                  <p className="text-sm text-muted-foreground">After local changes, wait ~45s then update the latest file.</p>
+                </div>
+                <Switch
+                  id="folder-autosave"
+                  checked={folderSettings.autosave}
+                  onCheckedChange={(enabled) => void handleFolderAutosave(enabled)}
+                  aria-label="Auto-save backups to the chosen folder"
+                />
+              </div>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
 
       <Card className="compact-card shadow-none">
         <CardContent className="settings-section">
@@ -468,9 +394,8 @@ export function BackupSection() {
         <AlertTitle>About data storage</AlertTitle>
         <AlertDescription>
           <p>
-            All your data is stored locally in your browser using IndexedDB. Data does not leave your device unless you
-            explicitly send emails
-            {googleExperimental ? " or use the experimental Google Drive backup in development" : ""}.
+            All your data is stored locally in IndexedDB. Data does not leave this computer unless you explicitly send
+            emails or write a backup into a folder you choose.
           </p>
           <p>Use the export feature to create backups before clearing browser data or switching devices.</p>
           <div className="mt-2 flex flex-wrap gap-2">

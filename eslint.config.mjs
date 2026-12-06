@@ -1,11 +1,18 @@
-import { defineConfig, globalIgnores } from "eslint/config"
-import nextCoreWebVitals from "eslint-config-next/core-web-vitals"
+import eslint from "@eslint/js"
 import eslintConfigPrettier from "eslint-config-prettier"
+import reactHooks from "eslint-plugin-react-hooks"
+import { defineConfig, globalIgnores } from "eslint/config"
+import tseslint from "typescript-eslint"
 
-const eslintConfig = defineConfig([
-  ...nextCoreWebVitals,
+export default defineConfig([
+  eslint.configs.recommended,
+  ...tseslint.configs.recommended,
+  reactHooks.configs.flat.recommended,
   eslintConfigPrettier,
-  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),
+  globalIgnores(["out/**", "release/**", "dist/**", "node_modules/**", "public/**", "build/**"]),
+  {
+    rules: {
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+    },
+  },
 ])
-
-export default eslintConfig

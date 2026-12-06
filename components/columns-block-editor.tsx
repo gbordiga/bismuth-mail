@@ -181,7 +181,6 @@ function ColumnChildEditor({
         <div className="grid gap-2">
           {parseDataUrl(child.content) ? (
             <div className="grid gap-2">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={child.content} alt={child.props.alt || "Column image"} className="max-h-32 rounded border object-contain" />
               <Button
                 variant="ghost"

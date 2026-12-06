@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
+import { useRouter } from "@/components/router-compat"
 import { Copy, MoreHorizontal, PenLine, ScrollText, Trash2 } from "lucide-react"
 import { PageSearch } from "@/components/page-search"
 import { CampaignStatusBadge } from "@/components/campaign-status-badge"

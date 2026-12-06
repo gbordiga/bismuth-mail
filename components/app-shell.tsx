@@ -1,19 +1,21 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { Link, usePathname } from "@/components/router-compat"
 import { useTheme } from "next-themes"
 import { cn } from "@/lib/utils"
 import { Users, Mail, Menu, X, Settings, Sun, Moon, Loader2, LifeBuoy } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { toast } from "sonner"
 import { useChangelog } from "@/hooks/use-changelog"
+import { desktopBridge } from "@/lib/desktop"
 import { useSending } from "@/lib/sending-context"
 import { ChangelogModal } from "@/components/changelog-modal"
 import { BackupClosePrompt } from "@/components/backup-close-prompt"
-import { GoogleDriveAutosave } from "@/components/google-drive-autosave"
+import { AppUpdates } from "@/components/app-updates"
+import { FolderBackupAutosave } from "@/components/folder-backup-autosave"
 import { BismuthMark } from "@/components/bismuth-mark"
 import { OnboardingGuide, reopenOnboarding } from "@/components/onboarding-guide"
 import { SidebarBackupButton } from "@/components/sidebar-backup-button"
@@ -136,7 +138,7 @@ export function AppShell({ children }: AppShellProps) {
               {(phase === "sending" || phase === "finishing") && (
                 <>
                   <Progress value={progressPct} className="h-1.5 mb-1" />
-                  <p className="mb-1 text-[11px] text-muted-foreground">Keep this tab open</p>
+                  <p className="mb-1 text-[11px] text-muted-foreground">Keep Bismuth open</p>
                   <div className="text-[11px] text-muted-foreground">
                     {sendProgress.sent} / {sendProgress.total} sent
                     {sendProgress.failed > 0 && (
@@ -159,12 +161,30 @@ export function AppShell({ children }: AppShellProps) {
             <SidebarBackupButton />
           </div>
           <div className="flex items-center justify-between gap-2">
-            <button
-              onClick={() => setChangelogOpen(true)}
-              className="rounded-sm px-2 text-left text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-            >
-              v{latestVersion}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setChangelogOpen(true)}
+                className="rounded-sm px-2 text-left text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                v{latestVersion}
+              </button>
+              <button
+                onClick={() => {
+                  void desktopBridge()
+                    .invoke("update:check")
+                    .then((result) => {
+                      const info = result as { supported?: boolean } | null
+                      if (!info?.supported) toast.message("Update checks run from an installed build")
+                    })
+                    .catch((error: unknown) => {
+                      toast.error(error instanceof Error ? error.message : "Update check failed")
+                    })
+                }}
+                className="rounded-sm px-1 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                Updates
+              </button>
+            </div>
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -222,7 +242,8 @@ export function AppShell({ children }: AppShellProps) {
 
       {/* Changelog Modal */}
       <BackupClosePrompt />
-      <GoogleDriveAutosave />
+      <FolderBackupAutosave />
+      <AppUpdates />
       <ChangelogModal
         open={changelogOpen}
         onOpenChange={setChangelogOpen}

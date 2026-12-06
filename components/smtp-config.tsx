@@ -50,6 +50,7 @@ import { Page, PageEmpty, PageHeader, PageList, PageListHeader, PageRow } from "
 import { SettingsNav } from "@/components/settings-nav"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
+import { desktopFetch } from "@/lib/desktop"
 
 const emptyConfig: Omit<SmtpConfig, "id" | "createdAt"> = {
   name: "",
@@ -208,9 +209,12 @@ export function SmtpConfigSection() {
     setConnectingResend(true)
     try {
       await startResendConnect()
+      refreshResendConnected()
+      loadConfigs()
     } catch (err: unknown) {
-      setConnectingResend(false)
       toast.error(err instanceof Error ? err.message : "Could not connect Resend")
+    } finally {
+      setConnectingResend(false)
     }
   }
 
@@ -230,7 +234,7 @@ export function SmtpConfigSection() {
           toast.error("Connect Resend or paste an API key first")
           return
         }
-        const res = await fetch("/api/resend/test", {
+        const res = await desktopFetch("/api/resend/test", {
           method: "POST",
           headers: { Authorization: `Bearer ${token}` },
         })
@@ -240,7 +244,7 @@ export function SmtpConfigSection() {
         return
       }
 
-      const res = await fetch("/api/smtp/test", {
+      const res = await desktopFetch("/api/smtp/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),

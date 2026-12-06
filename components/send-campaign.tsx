@@ -1,8 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { Link, useRouter } from "@/components/router-compat"
 import { Page } from "@/components/page-layout"
 import {
   CheckCircle2,
@@ -50,6 +49,7 @@ import { countCampaignRecipients, loadSendLogsByNewsletter, resolveCampaignRecip
 import { summarizeSendLogs } from "@/lib/send-engine"
 import { useSending } from "@/lib/sending-context"
 import { toast } from "sonner"
+import { desktopFetch } from "@/lib/desktop"
 
 export function CampaignSend({ campaignId }: { campaignId: number }) {
   const router = useRouter()
@@ -173,7 +173,7 @@ export function CampaignSend({ campaignId }: { campaignId: number }) {
     const attachments = collectMailAttachments(blocks)
 
     try {
-      const res = await fetch("/api/smtp/send", {
+      const res = await desktopFetch("/api/smtp/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

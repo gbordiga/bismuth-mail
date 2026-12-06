@@ -1,10 +1,10 @@
 # Bismuth Mail
 
-Self-hosted email campaign tool. Configure delivery (SMTP or Resend), manage lists, compose with a block editor, and send from one browser — data stays in IndexedDB, no server database.
+Desktop email campaign app. Configure delivery (SMTP or Resend), manage lists, compose with a block editor, and send from this computer — data stays in IndexedDB.
 
-**Live:** [bismuth-mail.vercel.app](https://bismuth-mail.vercel.app) · **Version:** 0.7.1
+**Version:** 0.8.0
 
-![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)
+![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron)
 ![React](https://img.shields.io/badge/React-19-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06b6d4?logo=tailwindcss)
@@ -20,8 +20,8 @@ Self-hosted email campaign tool. Configure delivery (SMTP or Resend), manage lis
 - **Templates** — Save a campaign as a reusable template and start new mail from it
 - **Deliverability basics** — `List-Unsubscribe` mailto header, multipart text/plain, sanitized HTML, CID inline images for uploads
 - **Send diagnostics** — Per-recipient logs with search/filter/export; failed rows can open, copy, and download the full error payload
-- **Backup** — JSON export/import with prepared restore counts and snapshot rollback; quick save from the sidebar; Google Drive sync is **dev-only experimental**
-- **PWA** — Installable app shell with service worker (production)
+- **Backup** — JSON export/import, plus a folder you choose (Drive/iCloud/Dropbox clients can sync that folder) with optional autosave
+- **Updates** — Installed builds can download updates from GitHub Releases
 - **Setup guide & changelog** — First-run checklist (reopen from sidebar) and in-app version history from `changelog.yaml`
 - **Dark mode** — System-aware theme toggle
 
@@ -29,7 +29,7 @@ Self-hosted email campaign tool. Configure delivery (SMTP or Resend), manage lis
 
 | Layer      | Technology |
 | ---------- | ---------- |
-| Framework  | [Next.js 16](https://nextjs.org/) (App Router) |
+| App        | [Electron](https://www.electronjs.org/) + [Vite](https://vite.dev/) |
 | UI         | [React 19](https://react.dev/), [Radix UI](https://www.radix-ui.com/), [Tailwind CSS 4](https://tailwindcss.com/), [shadcn/ui](https://ui.shadcn.com/) |
 | Storage    | [Dexie](https://dexie.org/) (IndexedDB), schema v9 |
 | Email      | [Nodemailer](https://nodemailer.com/) (SMTP) · Resend HTTP batch API |
@@ -53,27 +53,12 @@ pnpm install
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
-
 ```bash
-pnpm build && pnpm start   # production
-pnpm lint && pnpm test     # checks
+pnpm lint && pnpm test && pnpm build
+pnpm dist:linux    # or dist:win / dist:mac
 ```
 
-### Environment (optional)
-
-Copy `.env.example` to `.env.local` only if you need **Google Drive backup in development**:
-
-```bash
-NEXT_PUBLIC_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
-GOOGLE_CLIENT_SECRET=your-client-secret
-```
-
-- Redirect URI: `{origin}/google/callback` (e.g. `http://localhost:3000/google/callback`)
-- Scope: `drive.file`
-- Google Drive UI and autosave are gated with `NODE_ENV === "development"` — they do not appear in production builds
-
-**Resend** needs no env vars: connect via OAuth (dynamic client registration + PKCE) or paste an API key on the Resend connection in Settings → SMTP.
+Installers are published as draft GitHub Releases when a `v*` tag is pushed. Resend connects in the system browser via a local callback, or you can paste an API key. No environment variables are required.
 
 ## How It Works
 
@@ -82,35 +67,19 @@ GOOGLE_CLIENT_SECRET=your-client-secret
 3. **Lists** — Build lists and import contacts (CSV supported)
 4. **Mail** — Compose a campaign, review the send checklist, send, then open Delivery logs when you need them
 
-All contacts, campaigns, and logs live in the browser. Use Backup (or the sidebar save) to export JSON.
+All contacts, campaigns, and logs live in IndexedDB on this computer. Use Backup to export JSON or write the latest snapshot into a folder.
 
 ## Project Structure
 
 ```
 bismuth-mail/
-├── app/
-│   ├── api/
-│   │   ├── changelog/       # Parses changelog.yaml
-│   │   ├── google/          # OAuth token exchange (Drive, optional)
-│   │   ├── resend/          # Register, token, test, send-batch
-│   │   └── smtp/            # test, send, send-batch (Nodemailer)
-│   ├── (dashboard)/         # Mail, Lists, Settings pages
-│   │   ├── campaigns/       # Hub, /new, /:id/compose|logs (/send → compose)
-│   │   ├── lists|smtp|senders|backup/
-│   │   └── editor|send/     # Compatibility redirects → /campaigns
-│   ├── google|resend/callback/
-│   └── page.tsx             # → /campaigns
+├── electron/main/           # Window, IPC, OAuth loopback, updater
+├── electron/preload/        # contextBridge
+├── src/                     # React entry and routes
 ├── components/              # Shell, lists, compose, logs, backup, UI
-├── hooks/                   # Dexie tables, changelog
-├── lib/
-│   ├── db.ts                # Dexie schema v9 + types
-│   ├── sending-context.tsx  # Global send orchestration
-│   ├── send-engine.ts       # Recipient selection / resume / retry
-│   ├── email-builder.ts     # Block → HTML
-│   ├── repositories/        # Campaign, logs, suppression, tags
-│   └── __tests__/           # Vitest
-├── docs/                    # Architecture & campaign docs
-└── changelog.yaml           # In-app release notes
+├── lib/mail/                # SMTP and Resend handlers
+├── lib/                     # Dexie, send engine, email builder
+└── changelog.yaml
 ```
 
 More detail: [docs/architecture.md](docs/architecture.md) · [docs/campaigns.md](docs/campaigns.md)
@@ -121,13 +90,12 @@ GitHub Actions on `main` (push/PR), Node 22 + pnpm:
 
 `pnpm lint` → `tsc --noEmit` → `pnpm test` → `pnpm build`
 
-Vitest covers SMTP/Resend batch contracts, email building, merge fields, attachments, backup, CSV, send engine, and operator helpers. No CD workflow is defined in this repo.
+Vitest covers SMTP batch contracts, email building, merge fields, attachments, backup, CSV, send engine, and operator helpers. Tag `v*` builds installers on GitHub Actions.
 
 ## Security Notes
 
-- Delivery credentials are entered in the UI and posted to `/api/smtp/*` or `/api/resend/*` to test and send.
-- Treat the app as an **internal / self-hosted** tool unless you add authentication and hardening.
-- Baseline: HTTPS only, restrict who can reach the deploy, do not expose it publicly without auth, rate limits, and monitoring.
+- Delivery credentials stay on this computer and are used by the local Electron process.
+- There is no public send endpoint to abuse.
 
 ## Changelog
 

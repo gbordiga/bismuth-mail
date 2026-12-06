@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react"
-import { useRouter } from "next/navigation"
+import { useRouter } from "@/components/router-compat"
 import { liveQuery } from "dexie"
 import { CampaignLeaveProvider, useCampaignLeave } from "@/components/campaign-leave-context"
 import { CampaignStatusBadge } from "@/components/campaign-status-badge"

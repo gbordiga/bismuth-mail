@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { APP_VERSION } from "@/lib/app-version"
 import type { ChangelogData, ChangelogVersion } from "@/lib/changelog-parser"
+import { desktopFetch } from "@/lib/desktop"
 
 export function useChangelog() {
   const [versions, setVersions] = useState<ChangelogVersion[]>([])
@@ -11,7 +12,7 @@ export function useChangelog() {
 
   const reload = useCallback(async () => {
     try {
-      const res = await fetch("/api/changelog", { cache: "no-store" })
+      const res = await desktopFetch("/api/changelog", { cache: "no-store" })
       if (!res.ok) throw new Error("Failed to load changelog")
       const data = (await res.json()) as ChangelogData
       setVersions(data.versions)
@@ -26,7 +27,7 @@ export function useChangelog() {
 
   useEffect(() => {
     let cancelled = false
-    void fetch("/api/changelog", { cache: "no-store" })
+    void desktopFetch("/api/changelog", { cache: "no-store" })
       .then(async (res) => {
         if (!res.ok) throw new Error("Failed to load changelog")
         return (await res.json()) as ChangelogData

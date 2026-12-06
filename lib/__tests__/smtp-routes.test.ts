@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { POST as sendPost } from "@/app/api/smtp/send/route"
-import { POST as testPost } from "@/app/api/smtp/test/route"
+import { POST as sendPost } from "@/lib/mail/smtp-send"
+import { POST as testPost } from "@/lib/mail/smtp-test"
 
 const { sendMailMock, verifyMock, createTransportMock } = vi.hoisted(() => {
   const sendMail = vi.fn()

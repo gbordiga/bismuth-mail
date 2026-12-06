@@ -1,5 +1,3 @@
-import { NextResponse } from "next/server"
-
 export type SmtpErrorCode =
   | "VALIDATION_ERROR"
   | "SMTP_AUTH_ERROR"
@@ -45,11 +43,11 @@ export function smtpErrorResponse({ status, code, message, retryable = false, de
     body.details = details
   }
 
-  return NextResponse.json(body, { status })
+  return Response.json(body, { status })
 }
 
 export function smtpSuccessResponse<T extends Record<string, unknown>>(payload?: T) {
-  return NextResponse.json({
+  return Response.json({
     success: true,
     ...payload,
   })

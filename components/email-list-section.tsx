@@ -589,11 +589,6 @@ export function EmailListSection() {
     setTagInput("")
   }
 
-  async function removeOneTag(email: string, tag: string) {
-    await removeTagFromEmails([email], tag)
-    if (selectedList) await loadContacts(selectedList.id!)
-  }
-
   async function handleApplyTag() {
     const mode = tagDialog
     if (!mode || !normalizeTag(tagInput)) {

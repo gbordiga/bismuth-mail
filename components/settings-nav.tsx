@@ -1,6 +1,6 @@
 "use client"
 
-import { usePathname } from "next/navigation"
+import { usePathname } from "@/components/router-compat"
 import { DatabaseBackup, Mail, Server } from "lucide-react"
 import { PageTab, PageTabs } from "@/components/page-layout"
 
