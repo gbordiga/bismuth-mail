@@ -3,7 +3,7 @@ import electronUpdater from "electron-updater"
 
 const { autoUpdater } = electronUpdater
 
-export function registerUpdater(getWindow: () => BrowserWindow | null) {
+export function registerUpdater(getWindow: () => BrowserWindow | null, beforeInstall?: () => Promise<void>) {
   autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = true
 
@@ -26,8 +26,10 @@ export function registerUpdater(getWindow: () => BrowserWindow | null) {
     await autoUpdater.downloadUpdate()
     return { supported: true }
   })
-  ipcMain.handle("update:install", () => {
+  ipcMain.handle("update:install", async () => {
     if (!app.isPackaged) return { supported: false }
+    // Install quits the app, which skips the close flush; save the snapshot first.
+    await beforeInstall?.().catch(() => undefined)
     autoUpdater.quitAndInstall()
     return { supported: true }
   })

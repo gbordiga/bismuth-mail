@@ -12,8 +12,9 @@ import { useChangelog } from "@/hooks/use-changelog"
 import { desktopBridge } from "@/lib/desktop"
 import { useSending } from "@/lib/sending-context"
 import { ChangelogModal } from "@/components/changelog-modal"
-import { BackupClosePrompt } from "@/components/backup-close-prompt"
 import { AppUpdates } from "@/components/app-updates"
+import { BackupRestorePrompt } from "@/components/backup-restore-prompt"
+import { CloseGuardBridge } from "@/components/close-guard-bridge"
 import { FolderBackupAutosave } from "@/components/folder-backup-autosave"
 import { BismuthMark } from "@/components/bismuth-mark"
 import { WindowTitleBar } from "@/components/window-titlebar"
@@ -235,8 +236,9 @@ export function AppShell({ children }: AppShellProps) {
       </div>
       </div>
 
-      <BackupClosePrompt />
       <FolderBackupAutosave />
+      <BackupRestorePrompt />
+      <CloseGuardBridge />
       <AppUpdates />
       <ChangelogModal
         open={changelogOpen}

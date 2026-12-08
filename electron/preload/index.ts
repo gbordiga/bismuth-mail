@@ -3,6 +3,8 @@ import { contextBridge, ipcRenderer } from "electron"
 const invokeChannels = new Set([
   "http:call",
   "send:abort",
+  "send:activity",
+  "app:close-reason",
   "resend:connect",
   "resend:session-read",
   "resend:session-write",
@@ -10,9 +12,11 @@ const invokeChannels = new Set([
   "backup:settings",
   "backup:pick",
   "backup:clear",
+  "backup:reveal",
   "backup:autosave",
   "backup:write",
   "backup:read",
+  "backup:flush-done",
   "update:check",
   "update:download",
   "update:install",
@@ -28,6 +32,8 @@ const eventChannels = new Set([
   "update:downloaded",
   "update:error",
   "window:maximized",
+  "backup:flush",
+  "app:close-request",
 ])
 
 contextBridge.exposeInMainWorld("bismuth", {

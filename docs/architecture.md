@@ -20,7 +20,7 @@ Bismuth Mail is a desktop app. The window owns the product data in IndexedDB, an
 | Contacts, lists, campaigns, logs, tags, templates, suppressions | IndexedDB (`lib/db.ts`) |
 | SMTP verify / batch send | Electron IPC → `lib/mail/smtp-*` (Nodemailer) |
 | Resend OAuth + batch send | Loopback OAuth in the main process + `lib/mail/resend-*` |
-| Folder backup | Main-process `fs` into a folder the operator chooses |
+| Folder backup | Main-process `fs` into the app data folder, or one the operator picks |
 | Release notes | `changelog.yaml` bundled beside the app |
 
 There is **no** server-side database for subscribers or campaign content.
@@ -33,7 +33,7 @@ Sidebar (`components/app-shell.tsx`):
 | ----- | ----- | ---- |
 | Mail | `/campaigns` | Campaign hub and workspace |
 | Lists | `/lists` | Lists, contacts, tags, suppression |
-| Settings | `/smtp` | SMTP / Resend, Senders, Backup (`components/settings-nav.tsx`) |
+| Settings | `/smtp` | SMTP / Resend, Senders, Data (`components/settings-nav.tsx`) |
 
 `/` redirects to `/campaigns`. Legacy `/editor` and `/send` redirect into the campaigns tree.
 
@@ -87,9 +87,27 @@ Payload shapes are validated with Zod (`lib/validations.ts`).
 
 ## Storage & backup
 
-- Dexie mutations mark backup state dirty (`lib/backup-state.ts`)
-- Manual export/import and sidebar quick export (`components/backup-section.tsx`, `components/sidebar-backup-button.tsx`)
-- Optional folder autosave writes `bismuth-mail-latest.json` through the main process
+- Dexie mutations mark data changed (`lib/backup-state.ts`) and schedule a snapshot
+- A snapshot is written ~4s after a change and again when the window closes: `lib/backup-export.ts` collects every table, the main process writes it (`electron/main/ipc/backup.ts`)
+- The folder is `app.getPath("userData")/backups` unless the operator picks another one (`lib/folder-backup.ts`), so a normal install needs no setup
+- Each write rotates the previous snapshot to `bismuth-mail-previous.json`, and an empty database never overwrites a snapshot that holds records
+- When the database is empty, `components/backup-restore-prompt.tsx` offers the snapshot back; Settings → Data can also export or import a JSON file
+
+## Desktop lifecycle
+
+| Concern | Where |
+| ------- | ----- |
+| Window geometry | `electron/main/window-state.ts` + `lib/window-state.ts`, saved to `userData/window-state.json` |
+| Close guard | `lib/close-guard.ts` + `components/close-guard-bridge.tsx` |
+| Sleep blocker during a send | `powerSaveBlocker` in `electron/main/index.ts` |
+| Menu | `installApplicationMenu`: standard roles on macOS, no menu elsewhere |
+| Renderer crash | One automatic reload, then an error box |
+
+Closing runs `app:close-request` → `app:close-reason` so the renderer can finish last-chance
+work (saving a draft) and report a reason to confirm (an in-flight send). The window is then
+destroyed rather than closed, because `beforeunload` cannot answer once the session is being
+torn down. A restored window is clamped to the saved display and recentered if that monitor
+is gone, and a corrupt state file falls back to the centered default.
 
 ## Updates
 

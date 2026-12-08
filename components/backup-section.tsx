@@ -1,16 +1,9 @@
 "use client"
 
 import { useEffect, useState, useRef } from "react"
-import { db } from "@/lib/db"
-import {
-  collectBackup,
-  downloadBackupFile,
-  isBackupWarnOnCloseEnabled,
-  needsBackupPrompt,
-  saveBackupToFolder,
-  setBackupWarnOnClose,
-} from "@/lib/backup-export"
+import { collectBackup, downloadBackupFile, saveBackupToFolder } from "@/lib/backup-export"
 import { normalizeBackup, prepareRestorePayload, type BackupData } from "@/lib/backup"
+import { restoreBackup } from "@/lib/backup-restore"
 import { desktopBridge } from "@/lib/desktop"
 import { LATEST_BACKUP_NAME, type FolderBackupSettings } from "@/lib/folder-backup"
 import { Button } from "@/components/ui/button"
@@ -37,37 +30,37 @@ export function BackupSection() {
   const [importing, setImporting] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [importSummary, setImportSummary] = useState<BackupData | null>(null)
-  const [warnOnClose, setWarnOnClose] = useState(() => isBackupWarnOnCloseEnabled())
-  const [backupStale, setBackupStale] = useState(() => needsBackupPrompt())
   const [folderSettings, setFolderSettings] = useState<FolderBackupSettings | null>(null)
   const [folderBusy, setFolderBusy] = useState<"pick" | "write" | "read" | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-
-  function handleWarnOnCloseChange(enabled: boolean) {
-    setBackupWarnOnClose(enabled)
-    setWarnOnClose(enabled)
-  }
 
   useEffect(() => {
     let bridge
     try {
       bridge = desktopBridge()
     } catch {
-      setFolderSettings({ folder: null, autosave: false, latestName: LATEST_BACKUP_NAME })
       return
     }
     void bridge
       .invoke("backup:settings")
       .then((settings) => setFolderSettings(settings as FolderBackupSettings))
-      .catch(() => setFolderSettings({ folder: null, autosave: false, latestName: LATEST_BACKUP_NAME }))
+      .catch(() => setFolderSettings(null))
   }, [])
+
+  async function handleRevealFolder() {
+    try {
+      await desktopBridge().invoke("backup:reveal")
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not open the backup folder")
+    }
+  }
 
   async function handlePickFolder() {
     setFolderBusy("pick")
     try {
       const settings = (await desktopBridge().invoke("backup:pick")) as FolderBackupSettings
       setFolderSettings(settings)
-      if (settings.folder) toast.success("Folder saved")
+      if (settings.custom) toast.success("Backup folder saved")
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not choose a folder")
     } finally {
@@ -78,25 +71,27 @@ export function BackupSection() {
   async function handleClearFolder() {
     const settings = (await desktopBridge().invoke("backup:clear")) as FolderBackupSettings
     setFolderSettings(settings)
+    toast.success("Backups use the app folder again")
   }
 
   async function handleFolderAutosave(enabled: boolean) {
-    try {
-      const settings = (await desktopBridge().invoke("backup:autosave", { enabled })) as FolderBackupSettings
-      setFolderSettings(settings)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Choose a folder first")
-    }
+    const settings = (await desktopBridge().invoke("backup:autosave", { enabled })) as FolderBackupSettings
+    setFolderSettings(settings)
   }
 
   async function handleWriteFolder() {
     setFolderBusy("write")
     try {
-      await saveBackupToFolder()
-      setBackupStale(false)
+      const result = await saveBackupToFolder()
+      if (result.skipped) {
+        toast.message("Backup kept", {
+          description: "This computer has no data, so the existing snapshot was left alone.",
+        })
+        return
+      }
       toast.success(`Saved ${LATEST_BACKUP_NAME}`)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not write the folder")
+      toast.error(err instanceof Error ? err.message : "Could not write the backup")
     } finally {
       setFolderBusy(null)
     }
@@ -128,7 +123,6 @@ export function BackupSection() {
     setExporting(true)
     try {
       downloadBackupFile(await collectBackup())
-      setBackupStale(false)
       toast.success("File exported")
     } catch (err) {
       toast.error("Export failed: " + String(err))
@@ -172,78 +166,12 @@ export function BackupSection() {
     setConfirmOpen(false)
     setImporting(true)
 
-    const tables = [
-      db.smtpConfigs,
-      db.senders,
-      db.emailLists,
-      db.contacts,
-      db.newsletters,
-      db.sendLogs,
-      db.suppressedEmails,
-      db.contactTags,
-      db.templates,
-    ]
-    const snapshot = {
-      smtpConfigs: await db.smtpConfigs.toArray(),
-      senders: await db.senders.toArray(),
-      emailLists: await db.emailLists.toArray(),
-      contacts: await db.contacts.toArray(),
-      newsletters: await db.newsletters.toArray(),
-      sendLogs: await db.sendLogs.toArray(),
-      suppressedEmails: await db.suppressedEmails.toArray(),
-      contactTags: await db.contactTags.toArray(),
-      templates: await db.templates.toArray(),
-    }
-    const payload = prepareRestorePayload(importSummary.payload)
-
     try {
-      await db.transaction("rw", tables, async () => {
-        await Promise.all(tables.map((table) => table.clear()))
-        await db.smtpConfigs.bulkAdd(payload.smtpConfigs as Parameters<typeof db.smtpConfigs.bulkAdd>[0])
-        await db.senders.bulkAdd(payload.senders as Parameters<typeof db.senders.bulkAdd>[0])
-        await db.emailLists.bulkAdd(payload.emailLists as Parameters<typeof db.emailLists.bulkAdd>[0])
-        await db.contacts.bulkAdd(payload.contacts as Parameters<typeof db.contacts.bulkAdd>[0])
-        await db.newsletters.bulkAdd(payload.newsletters as Parameters<typeof db.newsletters.bulkAdd>[0])
-        await db.sendLogs.bulkAdd(payload.sendLogs as Parameters<typeof db.sendLogs.bulkAdd>[0])
-        if (payload.suppressedEmails.length > 0) {
-          await db.suppressedEmails.bulkAdd(
-            payload.suppressedEmails as Parameters<typeof db.suppressedEmails.bulkAdd>[0],
-          )
-        }
-        if (payload.contactTags.length > 0) {
-          await db.contactTags.bulkAdd(payload.contactTags as Parameters<typeof db.contactTags.bulkAdd>[0])
-        }
-        if (payload.templates.length > 0) {
-          await db.templates.bulkAdd(payload.templates as Parameters<typeof db.templates.bulkAdd>[0])
-        }
-      })
-
+      await restoreBackup(importSummary)
       toast.success("Data imported. Reloading…")
       window.location.reload()
     } catch (err) {
-      try {
-        await db.transaction("rw", tables, async () => {
-          await Promise.all(tables.map((table) => table.clear()))
-          await db.smtpConfigs.bulkAdd(snapshot.smtpConfigs)
-          await db.senders.bulkAdd(snapshot.senders)
-          await db.emailLists.bulkAdd(snapshot.emailLists)
-          await db.contacts.bulkAdd(snapshot.contacts)
-          await db.newsletters.bulkAdd(snapshot.newsletters)
-          await db.sendLogs.bulkAdd(snapshot.sendLogs)
-          if (snapshot.suppressedEmails.length > 0) {
-            await db.suppressedEmails.bulkAdd(snapshot.suppressedEmails)
-          }
-          if (snapshot.contactTags.length > 0) {
-            await db.contactTags.bulkAdd(snapshot.contactTags)
-          }
-          if (snapshot.templates.length > 0) {
-            await db.templates.bulkAdd(snapshot.templates)
-          }
-        })
-        toast.error("Import failed and the previous data was restored: " + String(err))
-      } catch (restoreErr) {
-        toast.error("Import failed and rollback also failed: " + String(restoreErr))
-      }
+      toast.error(err instanceof Error ? err.message : String(err))
     } finally {
       setImporting(false)
     }
@@ -316,20 +244,25 @@ export function BackupSection() {
             <div className="grid gap-1">
               <div className="flex items-center gap-2">
                 <FolderOpen className="size-4 text-muted-foreground" aria-hidden />
-                <Label className="settings-section-title">Folder</Label>
+                <Label className="settings-section-title">Backup folder</Label>
               </div>
               <p className="text-sm text-muted-foreground">
-                Write <code className="text-xs">{LATEST_BACKUP_NAME}</code> into a folder you choose. Point it at a
-                Drive, iCloud, or Dropbox folder if you want that client to sync the file.
+                Saves <code className="text-xs">{LATEST_BACKUP_NAME}</code>
+                {folderSettings?.autosave === false
+                  ? " when you press Save now."
+                  : " a few seconds after a change, and again when the window closes."}{" "}
+                The folder stays in the app data folder unless you choose another one.
               </p>
-              <p className="truncate text-sm text-muted-foreground">
-                {folderSettings?.folder ?? "No folder selected"}
-              </p>
+              <p className="truncate text-sm text-muted-foreground">{folderSettings?.folder ?? "Loading…"}</p>
             </div>
-            <div className="flex gap-2">
-              {folderSettings?.folder ? (
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => void handleRevealFolder()}>
+                <FolderOpen className="size-3.5" />
+                Show
+              </Button>
+              {folderSettings?.custom ? (
                 <Button variant="outline" size="sm" onClick={() => void handleClearFolder()}>
-                  Clear
+                  Use app folder
                 </Button>
               ) : null}
               <Button size="sm" onClick={() => void handlePickFolder()} disabled={folderBusy === "pick"}>
@@ -338,60 +271,35 @@ export function BackupSection() {
               </Button>
             </div>
           </div>
-          {folderSettings?.folder ? (
-            <div className="flex flex-col gap-4 border-t pt-4">
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" size="sm" onClick={() => void handleWriteFolder()} disabled={folderBusy === "write"}>
-                  {folderBusy === "write" ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
-                  Save to folder
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => void handleReadFolder()} disabled={folderBusy === "read"}>
-                  {folderBusy === "read" ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
-                  Restore from folder
-                </Button>
-              </div>
-              <div className="flex items-start justify-between gap-4">
-                <div className="grid gap-1">
-                  <Label htmlFor="folder-autosave" className="text-sm font-medium">
-                    Auto-save to folder
-                  </Label>
-                  <p className="text-sm text-muted-foreground">After local changes, wait ~45s then update the latest file.</p>
-                </div>
-                <Switch
-                  id="folder-autosave"
-                  checked={folderSettings.autosave}
-                  onCheckedChange={(enabled) => void handleFolderAutosave(enabled)}
-                  aria-label="Auto-save to the chosen folder"
-                />
-              </div>
+          <div className="flex flex-col gap-4 border-t pt-4">
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={() => void handleWriteFolder()} disabled={folderBusy === "write"}>
+                {folderBusy === "write" ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+                Save now
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => void handleReadFolder()} disabled={folderBusy === "read"}>
+                {folderBusy === "read" ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+                Restore from folder
+              </Button>
             </div>
-          ) : null}
-        </CardContent>
-      </Card>
-
-      <Card className="compact-card shadow-none">
-        <CardContent className="settings-section">
-          <div className="flex items-start justify-between gap-4">
-            <div className="grid gap-1">
-              <Label htmlFor="backup-warn-close" className="settings-section-title">
-                Warn when closing the tab
-              </Label>
-              <p className="text-sm text-muted-foreground">
-                If enabled, the window may ask you to stay when you have local changes and have not saved them to the folder.
-                Off by default.
-              </p>
-              {backupStale && (
-                <p className="text-sm text-warning-foreground">
-                  You have changes that are not in the last save. Save them to the folder.
+            <div className="flex items-start justify-between gap-4">
+              <div className="grid gap-1">
+                <Label htmlFor="folder-autosave" className="text-sm font-medium">
+                  Save automatically
+                </Label>
+                <p className="text-sm text-muted-foreground">
+                  {folderSettings?.autosave === false
+                    ? "Off, so the snapshot only changes when you press Save now."
+                    : "After local changes, and once more when the window closes."}
                 </p>
-              )}
+              </div>
+              <Switch
+                id="folder-autosave"
+                checked={folderSettings?.autosave ?? true}
+                onCheckedChange={(enabled) => void handleFolderAutosave(enabled)}
+                aria-label="Save the backup automatically"
+              />
             </div>
-            <Switch
-              id="backup-warn-close"
-              checked={warnOnClose}
-              onCheckedChange={handleWarnOnCloseChange}
-              aria-label="Warn when closing without a recent save"
-            />
           </div>
         </CardContent>
       </Card>
@@ -401,10 +309,13 @@ export function BackupSection() {
         <AlertTitle>About data storage</AlertTitle>
         <AlertDescription>
           <p>
-            All your data is stored locally in IndexedDB. Data does not leave this computer unless you explicitly send
-            emails or save into a folder you choose.
+            All your data lives on this computer, and a snapshot is kept in the backup folder. Data does not leave
+            this computer unless you send emails or choose a folder that syncs elsewhere.
           </p>
-          <p>Save to that folder before clearing local data or moving to another computer.</p>
+          <p>
+            If the app ever starts empty, it offers that snapshot back. You can also restore it from here, or export a
+            file to move to another computer.
+          </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <Badge variant="outline">Servers</Badge>
             <Badge variant="outline">Senders</Badge>

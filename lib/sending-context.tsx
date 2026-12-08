@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useState, useRef, useCallback, useEffect, type ReactNode } from "react"
 import { db } from "@/lib/db"
+import { registerCloseBlocker } from "@/lib/close-guard"
 import { parseCampaignBlocks } from "@/lib/preview"
 import { resolveCampaignRecipients } from "@/lib/repositories/campaign-repository"
 import { upsertSendLog } from "@/lib/repositories/send-log-repository"
@@ -62,13 +63,14 @@ export function SendingProvider({ children }: { children: ReactNode }) {
   const sendStartTimeRef = useRef<number>(0)
 
   useEffect(() => {
+    // The main process asks about this before it closes the window or quits, so a running
+    // send is not cut off silently. A renderer reload resets the flag to false on mount.
+    void window.bismuth?.invoke("send:activity", { sending }).catch(() => undefined)
+  }, [sending])
+
+  useEffect(() => {
     if (!sending) return
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = ""
-    }
-    window.addEventListener("beforeunload", handler)
-    return () => window.removeEventListener("beforeunload", handler)
+    return registerCloseBlocker(() => "An email send is still running.")
   }, [sending])
 
   const abortSend = useCallback(() => {

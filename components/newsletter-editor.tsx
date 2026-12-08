@@ -85,6 +85,7 @@ import {
   type CampaignDraftFields,
 } from "@/lib/operator"
 import { useSending } from "@/lib/sending-context"
+import { registerCloseFlush } from "@/lib/close-guard"
 
 function generateId() {
   return Math.random().toString(36).substring(2, 9)
@@ -1212,6 +1213,18 @@ function CampaignComposeForm({
     }
     persistDraftRef.current = persistDraft
   })
+
+  // Closing the window is a last chance to keep the draft: save it silently before the window
+  // goes away, instead of asking, because the editor already autosaves while you type.
+  useEffect(() => {
+    if (readOnly) return
+    return registerCloseFlush(async () => {
+      const draft = draftRef.current
+      if (!draft.active || draft.persistInFlight) return
+      if (!canPersistCampaignDraft(draft) || !isCampaignDraftDirty(draft, draft.baseline)) return
+      await persistDraftRef.current({ silent: true })
+    })
+  }, [readOnly])
 
   useCampaignLeaveGuard(async () => {
     if (readOnly) return true

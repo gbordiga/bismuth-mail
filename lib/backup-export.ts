@@ -1,19 +1,9 @@
 import { APP_VERSION } from "@/lib/app-version"
 import { type BackupData } from "@/lib/backup"
-import { markBackupExported } from "@/lib/backup-state"
 import { desktopBridge } from "@/lib/desktop"
 import { DB_SCHEMA_VERSION, db } from "@/lib/db"
 
-export {
-  BACKUP_WARN_ON_CLOSE_KEY,
-  DATA_CHANGED_KEY,
-  LAST_BACKUP_KEY,
-  isBackupWarnOnCloseEnabled,
-  markDataChanged,
-  needsBackupPrompt,
-  setBackupWarnOnClose,
-  shouldWarnBackupOnClose,
-} from "@/lib/backup-state"
+export { DATA_CHANGED_KEY, markDataChanged } from "@/lib/backup-state"
 
 export async function collectBackup(): Promise<BackupData> {
   const [smtpConfigs, senders, emailLists, contacts, newsletters, sendLogs, suppressedEmails, contactTags, templates] =
@@ -50,8 +40,11 @@ export async function collectBackup(): Promise<BackupData> {
 
 export async function saveBackupToFolder() {
   const json = JSON.stringify(await collectBackup())
-  await desktopBridge().invoke("backup:write", { json })
-  markBackupExported()
+  const result = (await desktopBridge().invoke("backup:write", { json })) as {
+    folder?: string
+    skipped?: boolean
+  }
+  return { folder: result?.folder ?? "", skipped: Boolean(result?.skipped) }
 }
 
 export function downloadBackupFile(backup: BackupData) {
@@ -64,5 +57,4 @@ export function downloadBackupFile(backup: BackupData) {
   a.click()
   document.body.removeChild(a)
   URL.revokeObjectURL(url)
-  markBackupExported()
 }

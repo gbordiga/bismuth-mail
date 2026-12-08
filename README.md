@@ -20,7 +20,7 @@ Desktop email campaign app. Configure delivery (SMTP or Resend), manage lists, c
 - **Templates** — Save a campaign as a reusable template and start new mail from it
 - **Deliverability basics** — `List-Unsubscribe` mailto header, multipart text/plain, sanitized HTML, CID inline images for uploads
 - **Send diagnostics** — Per-recipient logs with search/filter/export; failed rows can open, copy, and download the full error payload
-- **Data** — Sidebar **Save backup** writes `bismuth-mail-latest.json` into a folder you choose (a Drive, iCloud, or Dropbox folder if you want that client to sync it). Settings → Data also exports or imports a JSON file, restores from the folder, and can auto-save about 45 seconds after local changes
+- **Data** — Everything is saved automatically: `bismuth-mail-latest.json` lands in the app data folder a few seconds after a change and again when the window closes, with the previous snapshot kept beside it. Point it at a Drive, iCloud, or Dropbox folder if you want that client to sync it. If the app starts empty, it offers the snapshot back; Settings → Data can also export or import a JSON file
 - **Updates** — Installed builds can download updates from GitHub Releases
 - **Setup guide & changelog** — First-run checklist (reopen from the sidebar) and in-app version history from `changelog.yaml`
 
@@ -66,7 +66,7 @@ Installers are published as draft GitHub Releases when a `v*` tag is pushed. Res
 3. **Lists** — Build lists and import contacts (CSV supported)
 4. **Mail** — Compose a campaign, review the send checklist, send, then open Delivery logs when you need them
 
-All contacts, campaigns, and logs live in IndexedDB on this computer. **Save backup** in the sidebar keeps the latest snapshot in the folder you chose. Settings → Data is where you export a file, import one, or restore from that folder.
+All contacts, campaigns, and logs live in IndexedDB on this computer. The app keeps a snapshot in its app data folder on its own, so there is nothing to save by hand. Settings → Data shows that folder, lets you choose a different one, and restores the snapshot.
 
 ## Project Structure
 
