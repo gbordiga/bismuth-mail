@@ -8,17 +8,17 @@
 
 :root {
   --window-titlebar-height: 2rem;
-  --font-fraunces: "Fraunces", serif;
+  --font-fraunces: "Fraunces Variable", "Fraunces", serif;
   --font-plex-sans: "IBM Plex Sans", sans-serif;
   --font-plex-mono: "IBM Plex Mono", ui-monospace, monospace;
-  --font-editor-inter: "Inter", system-ui, sans-serif;
-  --font-editor-dm-sans: "DM Sans", system-ui, sans-serif;
-  --font-editor-outfit: "Outfit", system-ui, sans-serif;
-  --font-editor-space-grotesk: "Space Grotesk", system-ui, sans-serif;
-  --font-editor-source-serif: "Source Serif 4", Georgia, serif;
-  --font-editor-lora: "Lora", Georgia, serif;
-  --font-editor-literata: "Literata", Georgia, serif;
-  --font-editor-jetbrains: "JetBrains Mono", ui-monospace, monospace;
+  --font-editor-inter: "Inter Variable", "Inter", system-ui, sans-serif;
+  --font-editor-dm-sans: "DM Sans Variable", "DM Sans", system-ui, sans-serif;
+  --font-editor-outfit: "Outfit Variable", "Outfit", system-ui, sans-serif;
+  --font-editor-space-grotesk: "Space Grotesk Variable", "Space Grotesk", system-ui, sans-serif;
+  --font-editor-source-serif: "Source Serif 4 Variable", "Source Serif 4", Georgia, serif;
+  --font-editor-lora: "Lora Variable", "Lora", Georgia, serif;
+  --font-editor-literata: "Literata Variable", "Literata", Georgia, serif;
+  --font-editor-jetbrains: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
   --font-editor-source-code: "Source Code Pro", ui-monospace, monospace;
   --background: #ffffff;
   --foreground: #1c1917;
@@ -147,7 +147,7 @@
   }
 
   .page-header {
-    @apply flex flex-col gap-3;
+    @apply flex shrink-0 flex-col gap-3;
   }
 
   .page-header-row {
@@ -318,6 +318,24 @@
   .letter-editor :is(h1, h2, h3) {
     line-height: 1.25;
     font-weight: 600;
+  }
+
+  .letter-editor img {
+    max-width: 100%;
+    height: auto;
+    cursor: nwse-resize;
+  }
+
+  .letter-editor h1 {
+    font-size: 2rem;
+  }
+
+  .letter-editor h2 {
+    font-size: 1.5rem;
+  }
+
+  .letter-editor h3 {
+    font-size: 1.25rem;
   }
 
   .subnav-pills {

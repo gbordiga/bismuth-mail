@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest"
 import { MAX_CAMPAIGN_ATTACHMENTS } from "@/lib/attachments"
-import { SIGNATURE_MAX_CHARS, smtpTestSchema, smtpSendSchema, smtpSendBatchSchema } from "@/lib/validations"
+import { DOC_VERSION } from "@/lib/email-document"
+import { SIGNATURE_MAX_CHARS, resendSendPayloadSchema, smtpTestSchema, smtpSendSchema, smtpSendBatchSchema } from "@/lib/validations"
+import { campaignContent, contentWith, textNode } from "@/lib/__tests__/email-fixtures"
 
 describe("smtpTestSchema", () => {
   const valid = { host: "smtp.example.com", port: 587, secure: false, username: "user", password: "pass" }
@@ -128,7 +130,7 @@ describe("smtpSendBatchSchema", () => {
     smtp: { host: "smtp.example.com", port: 587, secure: true, auth: { user: "u", pass: "p" } },
     from: { name: "Newsletter", email: "news@example.com" },
     subjectTemplate: "Hello {{firstName}}",
-    blocks: [{ id: "1", type: "text" as const, content: "<p>Hi</p>", props: {} }],
+    content: campaignContent(),
     signature: "",
     unsubscribeEmail: "unsub@example.com",
     contacts: [{ email: "a@example.com", firstName: "Alice", lastName: "Smith" }],
@@ -150,6 +152,12 @@ describe("smtpSendBatchSchema", () => {
     if (result.success) expect(result.data.maxRetries).toBe(2)
   })
 
+  it("defaults the composer mode to document", () => {
+    const result = smtpSendBatchSchema.safeParse(valid)
+    expect(result.success).toBe(true)
+    if (result.success) expect(result.data.templateMode).toBe("document")
+  })
+
   it("rejects empty contacts array", () => {
     expect(smtpSendBatchSchema.safeParse({ ...valid, contacts: [] }).success).toBe(false)
   })
@@ -169,8 +177,17 @@ describe("smtpSendBatchSchema", () => {
     expect(result.success).toBe(true)
   })
 
-  it("rejects empty blocks array", () => {
-    expect(smtpSendBatchSchema.safeParse({ ...valid, blocks: [] }).success).toBe(false)
+  it("rejects an empty document", () => {
+    expect(smtpSendBatchSchema.safeParse({ ...valid, content: contentWith([]) }).success).toBe(false)
+  })
+
+  it("rejects a document whose only content is a spacer", () => {
+    const content = contentWith([{ id: "s", type: "spacer", attrs: { height: 24 } }])
+    expect(smtpSendBatchSchema.safeParse({ ...valid, content }).success).toBe(false)
+  })
+
+  it("rejects an unknown composer mode", () => {
+    expect(smtpSendBatchSchema.safeParse({ ...valid, templateMode: "blocks" }).success).toBe(false)
   })
 
   it("rejects empty subjectTemplate", () => {
@@ -195,18 +212,25 @@ describe("smtpSendBatchSchema", () => {
     ).toBe(false)
   })
 
-  it("accepts attachment blocks with large base64 content", () => {
-    const result = smtpSendBatchSchema.safeParse({
-      ...valid,
-      blocks: [
-        {
-          id: "a1",
-          type: "attachment" as const,
-          content: `data:application/pdf;base64,${"A".repeat(60_000)}`,
-          props: { filename: "brief.pdf", mimeType: "application/pdf", size: "45000" },
-        },
-      ],
-    })
+  it("accepts a document at the current version", () => {
+    const result = smtpSendBatchSchema.safeParse({ ...valid, content: contentWith([textNode("t", "Hi")]) })
     expect(result.success).toBe(true)
+    if (result.success) expect(result.data.content.docVersion).toBe(DOC_VERSION)
+  })
+
+  it("rejects a document from a newer build", () => {
+    const content = { ...contentWith([textNode("t", "Hi")]), docVersion: DOC_VERSION + 1 }
+    expect(smtpSendBatchSchema.safeParse({ ...valid, content }).success).toBe(false)
+  })
+
+  it("allows an empty document when a full HTML document is supplied", () => {
+    const html = { ...valid, content: contentWith([]), templateMode: "html" as const, templateHtml: "<html><body>Hi</body></html>" }
+    expect(smtpSendBatchSchema.safeParse(html).success).toBe(true)
+    expect(resendSendPayloadSchema.safeParse({ ...html, smtp: undefined }).success).toBe(true)
+  })
+
+  it("still requires something to render in document mode", () => {
+    expect(smtpSendBatchSchema.safeParse({ ...valid, content: contentWith([]) }).success).toBe(false)
+    expect(smtpSendBatchSchema.safeParse({ ...valid, templateMode: "html", templateHtml: "   " }).success).toBe(false)
   })
 })

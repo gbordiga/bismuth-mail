@@ -2,6 +2,7 @@ import { app } from "electron"
 import { join } from "node:path"
 import { readChangelogFile } from "@/lib/mail/changelog"
 import { POST as resendRegister } from "@/lib/mail/resend-register"
+import { POST as resendSend } from "@/lib/mail/resend-send"
 import { POST as resendSendBatch } from "@/lib/mail/resend-send-batch"
 import { POST as resendTest } from "@/lib/mail/resend-test"
 import { POST as resendToken } from "@/lib/mail/resend-token"
@@ -42,6 +43,8 @@ export async function dispatchHttp(input: HttpCall) {
       return toResult(await smtpSendBatch(req))
     case "/api/resend/test":
       return toResult(await resendTest(req))
+    case "/api/resend/send":
+      return toResult(await resendSend(req))
     case "/api/resend/send-batch":
       return toResult(await resendSendBatch(req))
     case "/api/resend/register":

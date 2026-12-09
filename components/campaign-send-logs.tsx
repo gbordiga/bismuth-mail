@@ -34,7 +34,9 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { downloadCsv, downloadJson } from "@/lib/csv"
 import { db, type Newsletter, type SendLog } from "@/lib/db"
 import { countCampaignRecipients, loadSendLogsByNewsletter } from "@/lib/repositories/campaign-repository"
+import { inferDeliveryKind, type DeliveryKind } from "@/lib/delivery-channel"
 import { filterSendLogs } from "@/lib/operator"
+import { cn } from "@/lib/utils"
 import { summarizeSendLogs } from "@/lib/send-engine"
 import {
   listValidationIssues,
@@ -53,9 +55,10 @@ interface ErrorDiagnostic {
   severity: "warning" | "error"
 }
 
-function diagnoseErrors(logs: SendLog[]): ErrorDiagnostic[] {
+function diagnoseErrors(logs: SendLog[], kind: DeliveryKind = "smtp"): ErrorDiagnostic[] {
   const failed = logs.filter((log) => log.status === "failed" && log.error)
   if (failed.length === 0) return []
+  const isResend = kind === "resend"
 
   const categories: Record<string, { count: number; suggestion: string; severity: "warning" | "error" }> = {}
 
@@ -99,11 +102,14 @@ function diagnoseErrors(logs: SendLog[]): ErrorDiagnostic[] {
       }
       categories[key].count++
     } else if (/550|553|mailbox|user unknown|recipient|does not exist/i.test(err)) {
-      const key = "Invalid recipient"
+      // Resend answers a request, not a mailbox: a rejection there is a verdict on the API call,
+      // and the mailbox itself was never judged. Saying "invalid address" would invent a fact.
+      const key = isResend ? "Request rejected — outcome unknown" : "Invalid recipient"
       categories[key] = categories[key] || {
         count: 0,
-        suggestion:
-          "Some email addresses are invalid or the recipient's mailbox doesn't exist. Remove these contacts from your list.",
+        suggestion: isResend
+          ? "Resend rejected this request. That is a verdict on the API call, not on the mailbox: Resend reports bounces by webhook, and this app records no webhook, so the delivery outcome is unknown. Retry, then check the address with the provider."
+          : "Some email addresses are invalid or the recipient's mailbox doesn't exist. Remove these contacts from your list.",
         severity: "warning",
       }
       categories[key].count++
@@ -126,10 +132,12 @@ function diagnoseErrors(logs: SendLog[]): ErrorDiagnostic[] {
       }
       categories[key].count++
     } else {
-      const key = "Other error"
+      const key = isResend ? "Request failed — outcome unknown" : "Other error"
       categories[key] = categories[key] || {
         count: 0,
-        suggestion: "Check the error details in the send log below for more information.",
+        suggestion: isResend
+          ? "The HTTP request to Resend failed. That says nothing about the mailbox, and this app records no webhook, so the delivery outcome is unknown. Retry, then check the address with the provider."
+          : "Check the error details in the send log below for more information.",
         severity: "warning",
       }
       categories[key].count++
@@ -143,8 +151,10 @@ function diagnoseErrors(logs: SendLog[]): ErrorDiagnostic[] {
 
 export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
   const [newsletter, setNewsletter] = useState<Newsletter | null>(null)
-  const [sendLogs, setSendLogs] = useState<SendLog[]>([])
+  const [runLogs, setRunLogs] = useState<Record<number, SendLog[]>>({})
+  const [selectedRun, setSelectedRun] = useState<number | null>(null)
   const [recipientCount, setRecipientCount] = useState(0)
+  const [channelKind, setChannelKind] = useState<DeliveryKind>("smtp")
   const [logFilter, setLogFilter] = useState<"all" | "sent" | "failed">("all")
   const [logQuery, setLogQuery] = useState("")
   const [logPageState, setLogPageState] = useState({ key: `${campaignId}::all::`, page: 1 })
@@ -156,22 +166,47 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
     const subscription = liveQuery(async () => {
       const campaign = await db.newsletters.get(campaignId)
       const logs = await loadSendLogsByNewsletter(campaignId)
-      const contacts = campaign ? await countCampaignRecipients(campaign.listIds) : 0
-      return { campaign: campaign ?? null, logs, contacts }
+      const contacts = campaign
+        ? await countCampaignRecipients(campaign.listIds, {
+            segmentId: campaign.segmentId ?? null,
+            newsletterId: campaign.id ?? campaignId,
+            run: campaign.run ?? 0,
+          })
+        : 0
+      const byRun: Record<number, SendLog[]> = {}
+      for (const log of logs) {
+        const bucket = byRun[log.run] ?? (byRun[log.run] = [])
+        bucket.push(log)
+      }
+      // The channel decides what a failure means: SMTP reports a mailbox verdict, Resend reports
+      // a request verdict. Reading it here is what keeps the log from claiming more than it knows.
+      const sender = campaign?.senderId != null ? await db.senders.get(campaign.senderId) : null
+      const config = sender?.smtpConfigId != null ? await db.smtpConfigs.get(sender.smtpConfigId) : null
+      return { campaign: campaign ?? null, byRun, contacts, kind: config ? inferDeliveryKind(config) : "smtp" }
     }).subscribe({
       next: (value) => {
         setNewsletter(value.campaign)
-        setSendLogs(value.logs)
+        setRunLogs(value.byRun)
         setRecipientCount(value.contacts)
+        setChannelKind(value.kind)
       },
     })
     return () => subscription.unsubscribe()
   }, [campaignId])
 
+  // Newest run first. A campaign that was reopened has an empty current run, so the default
+  // stays on the most recent run that actually delivered something.
+  const availableRuns = Object.keys(runLogs)
+    .map(Number)
+    .sort((a, b) => b - a)
+  const activeRun = selectedRun != null && runLogs[selectedRun] ? selectedRun : (availableRuns[0] ?? null)
+  const sendLogs = activeRun != null ? runLogs[activeRun] : []
+  const hasHistory = availableRuns.length > 0
+
   const filteredLogs = filterSendLogs(sendLogs, logFilter, logQuery)
   const failedCount = sendLogs.filter((log) => log.status === "failed").length
   const failedLogs = filteredLogs.filter((log) => log.status === "failed")
-  const diagnostics = diagnoseErrors(sendLogs)
+  const diagnostics = diagnoseErrors(sendLogs, channelKind)
   const campaignSlug = newsletter?.name.replace(/\s+/g, "-").toLowerCase() ?? "campaign"
 
   function handleExportLogs() {
@@ -218,7 +253,7 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
     }
   }
 
-  if (sendLogs.length === 0) {
+  if (!hasHistory) {
     return (
       <Card className="compact-card w-full max-w-[600px]">
         <CardContent className="empty-state">
@@ -231,6 +266,31 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
 
   return (
     <div className="flex w-full flex-col gap-4">
+      {availableRuns.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs uppercase tracking-wide text-muted-foreground">Send</span>
+          {availableRuns.map((run) => (
+            <button
+              key={run}
+              type="button"
+              aria-pressed={activeRun === run}
+              onClick={() => setSelectedRun(run)}
+              className={cn(
+                "rounded-sm border px-2.5 py-1 text-xs tabular-nums transition-colors",
+                activeRun === run
+                  ? "border-foreground bg-muted/40 font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-muted/30",
+              )}
+            >
+              {run + 1}
+              <span className="ml-1.5 text-muted-foreground">
+                {runLogs[run]?.length ?? 0} row{(runLogs[run]?.length ?? 0) === 1 ? "" : "s"}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <Card className="compact-card">
         <CardContent className="stat-panel">
           <div>
@@ -242,7 +302,10 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
             <p className="stat-value text-success">{summarizeSendLogs(sendLogs).sent}</p>
           </div>
           <div>
-            <p className="stat-label"><XCircle className="size-3.5" />Failed</p>
+            <p className="stat-label">
+              <XCircle className="size-3.5" />
+              {channelKind === "resend" ? "Failed requests" : "Failed"}
+            </p>
             <p className="stat-value text-destructive">{summarizeSendLogs(sendLogs).failed}</p>
           </div>
           <div>
@@ -365,10 +428,27 @@ export function CampaignSendLogs({ campaignId }: { campaignId: number }) {
                           Sent
                         </Badge>
                       ) : log.status === "failed" ? (
-                        <Badge variant="destructive" className="text-xs">
-                          <XCircle className="mr-1 size-3" />
-                          Failed
-                        </Badge>
+                        channelKind === "resend" ? (
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Badge variant="secondary" className="text-xs">
+                                  <AlertTriangle className="mr-1 size-3" />
+                                  Outcome unknown
+                                </Badge>
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-64">
+                                Resend rejected the request. Only a bounce webhook could say what the mailbox thought,
+                                and this app records no webhook.
+                              </TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                        ) : (
+                          <Badge variant="destructive" className="text-xs">
+                            <XCircle className="mr-1 size-3" />
+                            Failed
+                          </Badge>
+                        )
                       ) : (
                         <Badge variant="secondary" className="text-xs">
                           <Clock className="mr-1 size-3" />

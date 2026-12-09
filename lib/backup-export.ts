@@ -1,23 +1,34 @@
 import { APP_VERSION } from "@/lib/app-version"
-import { type BackupData } from "@/lib/backup"
+import { type BackupData, redactConfigSecrets } from "@/lib/backup"
 import { desktopBridge } from "@/lib/desktop"
 import { DB_SCHEMA_VERSION, db } from "@/lib/db"
 
 export { DATA_CHANGED_KEY, markDataChanged } from "@/lib/backup-state"
 
 export async function collectBackup(): Promise<BackupData> {
-  const [smtpConfigs, senders, emailLists, contacts, newsletters, sendLogs, suppressedEmails, contactTags, templates] =
-    await Promise.all([
-      db.smtpConfigs.toArray(),
-      db.senders.toArray(),
-      db.emailLists.toArray(),
-      db.contacts.toArray(),
-      db.newsletters.toArray(),
-      db.sendLogs.toArray(),
-      db.suppressedEmails.toArray(),
-      db.contactTags.toArray(),
-      db.templates.toArray(),
-    ])
+  const [
+    smtpConfigs,
+    senders,
+    emailLists,
+    contacts,
+    newsletters,
+    sendLogs,
+    suppressedEmails,
+    contactTags,
+    segments,
+    templates,
+  ] = await Promise.all([
+    db.smtpConfigs.toArray(),
+    db.senders.toArray(),
+    db.emailLists.toArray(),
+    db.contacts.toArray(),
+    db.newsletters.toArray(),
+    db.sendLogs.toArray(),
+    db.suppressedEmails.toArray(),
+    db.contactTags.toArray(),
+    db.segments.toArray(),
+    db.templates.toArray(),
+  ])
 
   return {
     version: 2,
@@ -25,7 +36,7 @@ export async function collectBackup(): Promise<BackupData> {
     appVersion: APP_VERSION,
     dbSchemaVersion: DB_SCHEMA_VERSION,
     payload: {
-      smtpConfigs,
+      smtpConfigs: smtpConfigs.map((config) => redactConfigSecrets(config)),
       senders,
       emailLists,
       contacts,
@@ -33,6 +44,7 @@ export async function collectBackup(): Promise<BackupData> {
       sendLogs,
       suppressedEmails,
       contactTags,
+      segments,
       templates,
     },
   }

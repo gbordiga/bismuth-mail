@@ -1,5 +1,6 @@
 export async function POST(req: Request) {
-  const token = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim() ?? ""
+  // A bare "Bearer" with nothing after it must not be treated as a token.
+  const token = req.headers.get("authorization")?.replace(/^Bearer\s*/i, "").trim() ?? ""
   if (!token) {
     return Response.json({ success: false, message: "Connect Resend or paste an API key" }, { status: 401 })
   }

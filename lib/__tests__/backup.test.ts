@@ -48,7 +48,9 @@ describe("normalizeBackup", () => {
 
     expect(backup?.payload.contactTags).toEqual(contactTags)
     expect(backup?.payload.templates).toEqual(templates)
-    expect(backup?.payload).not.toHaveProperty("segments")
+    // A v8-era segment row has no definition and nothing in this schema reads it, so it is
+    // dropped instead of being restored as an empty segment.
+    expect(backup?.payload.segments).toEqual([])
   })
 
   it("defaults audience tables that are not arrays", () => {
@@ -114,6 +116,7 @@ describe("prepareRestorePayload", () => {
       ],
       suppressedEmails: [{ email: "Suppressed@Example.com", reason: "manual" }],
       contactTags: [],
+      segments: [],
       templates: [],
     })
 
@@ -148,6 +151,7 @@ describe("prepareRestorePayload", () => {
       ],
       sendLogs: [],
       suppressedEmails: [],
+      segments: [],
       contactTags: [
         { email: "Ada@Example.com", tag: "vip", createdAt: "2026-08-04T00:00:00.000Z" },
         { email: "ada@example.com", tag: "vip", createdAt: "2026-08-05T00:00:00.000Z" },
@@ -172,11 +176,11 @@ describe("prepareRestorePayload", () => {
       expect.objectContaining({ name: "Bea", postalAddress: "" }),
     ])
     expect(payload.newsletters).toEqual([
-      expect.objectContaining({ name: "One", preheader: "Peek", utmEnabled: true }),
+      expect.objectContaining({ name: "One", preheader: "Peek", utmEnabled: true, segmentId: 4 }),
       expect.objectContaining({ name: "Two", preheader: "", utmEnabled: false }),
       expect.objectContaining({ name: "Three", preheader: "", utmEnabled: false }),
     ])
-    expect(payload.newsletters[0]).not.toHaveProperty("segmentId")
+    expect(payload.newsletters[1]).toMatchObject({ segmentId: null, templateMode: "document" })
     expect(payload.contactTags).toEqual([
       expect.objectContaining({
         email: "ada@example.com",
@@ -198,5 +202,213 @@ describe("prepareRestorePayload", () => {
         preheader: "",
       }),
     )
+  })
+
+  it("gives a restored contact a status and keeps the boolean in step", () => {
+    const payload = prepareRestorePayload({
+      smtpConfigs: [],
+      senders: [],
+      emailLists: [],
+      contacts: [
+        // A pre-v12 row: no status, the boolean is all there is.
+        { email: "old@example.com", unsubscribed: true },
+        { email: "new@example.com", unsubscribed: false, status: "cleaned" },
+        // An address on the suppression list is not to be mailed, whatever its row says.
+        { email: "suppressed@example.com", unsubscribed: false, status: "subscribed" },
+      ],
+      newsletters: [],
+      sendLogs: [],
+      suppressedEmails: [{ email: "suppressed@example.com", reason: "manual" }],
+      contactTags: [],
+      segments: [],
+      templates: [],
+    })
+
+    expect(payload.contacts[0]).toMatchObject({ status: "unsubscribed", unsubscribed: true })
+    expect(payload.contacts[1]).toMatchObject({ status: "cleaned", unsubscribed: false })
+    expect(payload.contacts[2]).toMatchObject({ email: "suppressed@example.com", status: "unsubscribed" })
+  })
+
+  it("revives a consent date and drops a consent record that cannot be defended", () => {
+    const payload = prepareRestorePayload({
+      smtpConfigs: [],
+      senders: [],
+      emailLists: [],
+      contacts: [
+        {
+          email: "ada@example.com",
+          unsubscribed: false,
+          consent: { source: "mailchimp-import", at: "2024-03-04T10:11:12Z", note: "Opt-in form" },
+        },
+        { email: "bob@example.com", unsubscribed: false, consent: { at: "nope" } },
+        { email: "cy@example.com", unsubscribed: false, consent: "not an object" },
+      ],
+      newsletters: [],
+      sendLogs: [],
+      suppressedEmails: [],
+      contactTags: [],
+      segments: [],
+      templates: [],
+    })
+
+    function consentAt(index: number): Record<string, unknown> | undefined {
+      const contact = payload.contacts[index] as Record<string, unknown>
+      return contact.consent as Record<string, unknown> | undefined
+    }
+
+    expect(consentAt(0)).toEqual({
+      source: "mailchimp-import",
+      at: new Date("2024-03-04T10:11:12Z"),
+      note: "Opt-in form",
+    })
+    expect(payload.contacts[1]).not.toHaveProperty("consent")
+    expect(payload.contacts[2]).not.toHaveProperty("consent")
+  })
+
+  it("restores a v12 segment and drops a v8-era row with no definition", () => {
+    const payload = prepareRestorePayload({
+      smtpConfigs: [],
+      senders: [],
+      emailLists: [],
+      contacts: [],
+      newsletters: [],
+      sendLogs: [],
+      suppressedEmails: [],
+      contactTags: [],
+      segments: [
+        { name: "VIP", definition: '{"match":"all","conditions":[]}', createdAt: "2026-08-01T00:00:00.000Z" },
+        { name: "Legacy filter table row", filters: [] },
+        { name: "VIP", definition: '{"match":"all","conditions":[]}' },
+      ],
+      templates: [],
+    })
+
+    expect(payload.segments).toEqual([
+      expect.objectContaining({
+        name: "VIP",
+        definition: '{"match":"all","conditions":[]}',
+        createdAt: new Date("2026-08-01T00:00:00.000Z"),
+      }),
+    ])
+  })
+
+  it("relabels a legacy `invalid` suppression as a bounce", () => {
+    const payload = prepareRestorePayload({
+      smtpConfigs: [],
+      senders: [],
+      emailLists: [],
+      contacts: [],
+      newsletters: [],
+      sendLogs: [],
+      // A snapshot written before v13 carries the old word for a hard bounce.
+      suppressedEmails: [{ email: "Gone@Example.com", reason: "invalid" }],
+      contactTags: [],
+      segments: [],
+      templates: [],
+    })
+    expect(payload.suppressedEmails).toEqual([
+      expect.objectContaining({ email: "gone@example.com", reason: "bounced" }),
+    ])
+  })
+
+  it("keeps only one suppression per address, with the strongest reason", () => {
+    // A hand-edited or merged snapshot can list the same address twice. Restoring it must not
+    // depend on which row came first.
+    const payload = prepareRestorePayload({
+      smtpConfigs: [],
+      senders: [],
+      emailLists: [],
+      contacts: [],
+      newsletters: [],
+      sendLogs: [],
+      suppressedEmails: [
+        { email: "ada@example.com", reason: "bounced" },
+        { email: "Ada@Example.com", reason: "unsubscribed" },
+        { email: "bea@example.com", reason: "unsubscribed" },
+        { email: "bea@example.com", reason: "bounced" },
+      ],
+      contactTags: [],
+      segments: [],
+      templates: [],
+    })
+    const reasons = (payload.suppressedEmails as Array<{ email: string; reason: string }>).map((row) => [
+      row.email,
+      row.reason,
+    ])
+    expect(reasons).toEqual([
+      ["ada@example.com", "unsubscribed"],
+      ["bea@example.com", "unsubscribed"],
+    ])
+  })
+
+  it("upgrades a restored bounce when the contact row says unsubscribed", () => {
+    const payload = prepareRestorePayload({
+      smtpConfigs: [],
+      senders: [],
+      emailLists: [],
+      contacts: [{ email: "ada@example.com", unsubscribed: true, status: "unsubscribed" }],
+      newsletters: [],
+      sendLogs: [],
+      suppressedEmails: [{ email: "ada@example.com", reason: "invalid" }],
+      contactTags: [],
+      segments: [],
+      templates: [],
+    })
+    expect(payload.suppressedEmails).toEqual([
+      expect.objectContaining({ email: "ada@example.com", reason: "unsubscribed" }),
+    ])
+  })
+
+  it("keeps a readable content envelope and drops one that does not parse", () => {
+    const good = JSON.stringify({
+      docVersion: 1,
+      document: {
+        type: "doc",
+        content: [{ id: "t", type: "text", attrs: {}, content: [{ type: "text", text: "Hi" }] }],
+      },
+      attachments: [],
+    })
+    const legacyBlocks = JSON.stringify([{ id: "1", type: "text", content: "<p>Hi</p>", props: {} }])
+
+    const payload = prepareRestorePayload({
+      smtpConfigs: [],
+      senders: [],
+      emailLists: [],
+      contacts: [],
+      newsletters: [
+        { name: "Good", contentJson: good, templateMode: "document" },
+        { name: "Legacy", contentJson: legacyBlocks, templateMode: "blocks" },
+        { name: "Junk", contentJson: "{not json", templateMode: "other" },
+      ],
+      sendLogs: [],
+      suppressedEmails: [],
+      contactTags: [],
+      segments: [],
+      templates: [{ name: "Doc", subject: "Hi", contentJson: good }],
+    })
+
+    expect(payload.newsletters[0]).toMatchObject({ contentJson: good, templateMode: "document" })
+    // Unreadable content becomes null rather than being written back as if it were a document,
+    // and an unknown mode coerces to "document".
+    expect(payload.newsletters[1]).toMatchObject({ contentJson: null, templateMode: "document" })
+    expect(payload.newsletters[2]).toMatchObject({ contentJson: null, templateMode: "document" })
+    expect(payload.templates[0]).toMatchObject({ contentJson: good })
+  })
+
+  it("restores a snapshot that predates the document model without throwing", () => {
+    const payload = prepareRestorePayload({
+      smtpConfigs: [],
+      senders: [],
+      emailLists: [],
+      contacts: [],
+      newsletters: [{ name: "Old", htmlContent: "[]" }],
+      sendLogs: [],
+      suppressedEmails: [],
+      contactTags: [],
+      segments: [],
+      templates: [{ name: "Old template", subject: "Hi", htmlContent: "[]" }],
+    })
+    expect(payload.newsletters[0]).toMatchObject({ contentJson: null, templateMode: "document" })
+    expect(payload.templates[0]).toMatchObject({ contentJson: null })
   })
 })

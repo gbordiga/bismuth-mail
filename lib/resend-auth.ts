@@ -1,4 +1,5 @@
 import { db } from "@/lib/db"
+import { RESEND_LEGACY_HOST, inferDeliveryKind } from "@/lib/delivery-channel"
 import { desktopBridge, desktopFetch } from "@/lib/desktop"
 import type { ResendConnectResult } from "@/lib/desktop"
 const STORAGE_KEY = "bismuth-resend-oauth"
@@ -130,6 +131,36 @@ export async function resendClientId(redirectUri: string): Promise<string> {
   return data.clientId as string
 }
 
+let resendConfigQueue: Promise<unknown> = Promise.resolve()
+
+/** One Resend connection. Parallel connect and save share this so they cannot insert two rows. */
+export function ensureResendSmtpConfig(): Promise<number> {
+  const run = resendConfigQueue.then(async () => {
+    const rows = await db.smtpConfigs.toArray()
+    const existing = rows.find((item) => inferDeliveryKind(item) === "resend")
+    if (existing?.id != null) return existing.id
+    return Number(
+      await db.smtpConfigs.add({
+        kind: "resend",
+        name: "Resend",
+        host: RESEND_LEGACY_HOST,
+        port: 465,
+        secure: true,
+        username: "resend",
+        password: "",
+        delayMs: 0,
+        maxConnections: 1,
+        createdAt: new Date(),
+      }),
+    )
+  })
+  resendConfigQueue = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
+}
+
 export async function startResendConnect() {
   const data = (await desktopBridge().invoke("resend:connect")) as ResendConnectResult
   if (!data.ok || !data.accessToken || !data.clientId) {
@@ -141,21 +172,8 @@ export async function startResendConnect() {
     expiresAt: Date.now() + Number(data.expiresIn ?? 3600) * 1000,
     clientId: data.clientId,
   })
-  const existing = await db.smtpConfigs.filter((item) => item.host === "smtp.resend.com").first()
-  if (!existing) {
-    await db.smtpConfigs.add({
-      name: "Resend",
-      host: "smtp.resend.com",
-      port: 465,
-      secure: true,
-      username: "resend",
-      password: "",
-      delayMs: 0,
-      maxConnections: 2,
-      createdAt: new Date(),
-    })
-  }
-  return saved
+  const configId = await ensureResendSmtpConfig()
+  return { ...saved, configId }
 }
 
 export async function ensureResendAccessToken(): Promise<string | null> {

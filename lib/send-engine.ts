@@ -46,6 +46,7 @@ export function sendLogWritePayload(log: Omit<SendLog, "id">): Omit<SendLog, "id
     contactEmail: normalizeEmail(log.contactEmail),
     error: succeeded ? "" : (log.error ?? ""),
     errorDetail: succeeded ? "" : (log.errorDetail ?? ""),
+    providerMessageId: succeeded ? (log.providerMessageId ?? "") : "",
   }
 }
 

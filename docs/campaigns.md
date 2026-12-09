@@ -1,6 +1,6 @@
 # Campaigns (Mail)
 
-How mail campaigns work in Bismuth Mail **today** (v0.7). Compose and send share one surface; delivery history is a sibling route.
+How mail campaigns work in Bismuth Mail **today** (v0.10). Compose and send share one surface; delivery history is a sibling route.
 
 ## Information architecture
 
@@ -46,7 +46,7 @@ draft ──Send Now──► sending ──► sent
 | `sending` | Progress / abort; locked body while live | Updates with the run |
 | `sent` / `sent_with_errors` | Read-only body; resume remaining / retry failed / Edit again | Full history |
 
-**Edit again** (`resetCampaignToDraft`) clears logs, sets status to `draft`, and unlocks compose. That is the only path back to rewriting a sent campaign.
+**Edit again** (`startNewCampaignRun`) increments `newsletter.run` instead of deleting logs. The previous delivery history stays readable in the Delivery screen; resume and retry-failed read only the current run, so a contact delivered in run 0 still receives run 1.
 
 ## Compose surface
 
@@ -55,7 +55,8 @@ Primary UI: `components/newsletter-editor.tsx` inside `components/campaign-works
 Includes:
 
 - Name, sender, lists, subject, preheader, UTM toggle
-- Block editor + attachments
+- Audience: lists plus an optional segment, with a live recipient count
+- Composer switch: block editor, or a full HTML document
 - Autosave / dirty leave handling (`campaignLeaveAction`)
 - Readiness checklist (`isSendReady`: sender, connection, lists, recipients, subject)
 - **Send** → `SendConfirmDialog` → `startSend(newsletterId)`
@@ -85,9 +86,43 @@ Logs never start a send; send actions stay on compose (and confirm dialog).
 
 ## Audience
 
-Recipients = union of selected lists, subscribed contacts only, deduped by email, minus `suppressedEmails`.
+Recipients = **subscribed** contacts on the selected lists (status must be `subscribed`), optionally narrowed by the campaign's `segmentId`, deduped by email, minus `suppressedEmails`.
 
-Tags help organize people in Lists; they do **not** filter campaign audiences (dynamic segments were removed in 0.7 / schema v9).
+### Segments
+
+`Newsletter.segmentId` points at a row in `segments` and intersects with `listIds`. The To field shows the segment as a dashed chip next to the list chips, with a live recipient count computed by the same resolver the send uses, so the number cannot disagree with what actually leaves. A campaign with `segmentId: null` sends to the lists unfiltered.
+
+A segment is `{ match: "all" | "any", conditions: [...] }` over `status`, `tag`, `listId`, `subscribedAt`, `custom.<Name>`, `campaignSent` and `campaignNotSent`. It is created and edited from the To popover; the editor shows how many people the segment currently matches before you attach it.
+
+An empty `all` segment matches everyone; an empty `any` matches nobody. A deleted segment is cleared from every campaign referencing it rather than silently widening the send.
+
+A condition that needs a value and does not have one **blocks the send**: the editor refuses to save it, the composer says which condition is unfinished, and the evaluator fails closed so a half-built condition from an old backup matches nobody instead of everyone. `campaignSent` / `campaignNotSent` are the only fields whose value is ignored.
+
+### Frequency cap
+
+The app has no bounce feedback on the HTTP channel, so the only deliverability protection it can offer is to notice that the same address is about to be mailed again. It is computed from `sendLogs` — the same rows `/reports` reads — by `summarizeFrequencyCap` (`lib/frequency-cap.ts`). No new table, no new column.
+
+At send time, before the confirm dialog's Send button is enabled, the dialog reports the addresses in the current audience that already received **2 or more messages in the last 7 days**:
+
+> 3 recipients received 2+ messages in the last 7 days (up to 5). Mailing them again raises complaint and spam-rate risk.
+
+The 30-day count is computed alongside so a slow drip is still visible.
+
+Excluding them is an explicit **toggle, off by default**. Turning it on removes those addresses from this send only — contact rows, tags and the suppression list are untouched, and the recipient count in the dialog updates to what will actually leave. Nobody is ever dropped silently: without the toggle the send goes to the full audience, warning and all.
+
+### Contact status
+
+Only `subscribed` receives mail. `pending`, `unsubscribed`, `cleaned` (hard bounce) and `archived` are kept for the record and excluded from every send. `pending` is **import-only and not locally resolvable**: with no relay there is no confirmation link, so this app can never confirm an address on its own — it arrives from a Mailchimp export and is moved by hand once the opt-in is proven.
+
+A permanent 5xx rejection during a send marks the contact `cleaned` and suppresses the address as `bounced`. That is an SMTP-only fact: Resend answers a request, not a mailbox, so a Resend failure is recorded as a request verdict with an unknown delivery outcome and never cleans or suppresses anyone.
+
+### Templates and composer mode
+
+`Newsletter.templateMode` selects the composer:
+
+- `document` — the document editor; `contentJson` is the canonical content and `buildEmailShell` wraps the serialized body in the standard 600px document with the sender signature and the mailing footer. Campaigns stored as block lists are not converted.
+- `html` — `htmlContent` is a complete HTML document supplied by the operator. It is sent as written, with `{{unsubscribe_url}}`, `{{preheader}}`, `{{postal_address}}` and `{{campaign_name}}` substituted (escaped) and the document sanitized without scripts. No wrapper, no footer, and `{{field}}` merge fields still resolve per contact. The send is refused when `{{unsubscribe_url}}` is missing.
+
 
 ## Components (current)
 
@@ -99,8 +134,9 @@ Tags help organize people in Lists; they do **not** filter campaign audiences (d
 | `send-confirm-dialog.tsx` | Pre-send confirm |
 | `campaign-send-logs.tsx` | Delivery phase |
 | `sending-context.tsx` | Global send engine binding |
+| `segment-editor.tsx` | Segment list/editor, opened from the To popover |
 
-`components/send-campaign.tsx` is **legacy** and not mounted by any route. Do not treat it as the send UI.
+`components/send-campaign.tsx` was removed in 0.9: it was legacy, unmounted, and duplicated the compose screen. Its test-send logic lives in `lib/test-send.ts`.
 
 ## Historical note
 

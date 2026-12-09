@@ -7,10 +7,8 @@ import { restoreBackup } from "@/lib/backup-restore"
 import { desktopBridge } from "@/lib/desktop"
 import { LATEST_BACKUP_NAME, type FolderBackupSettings } from "@/lib/folder-backup"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Download, FolderOpen, Upload, AlertTriangle, Info, Loader2 } from "lucide-react"
+import { Download, Upload, AlertTriangle, Loader2 } from "lucide-react"
 import {
   Dialog,
   DialogContent,
@@ -181,154 +179,91 @@ export function BackupSection() {
     <Page>
       <PageHeader title="Settings" tabs={<SettingsNav />} />
 
-      <div className="grid gap-5 md:grid-cols-2">
-        <Card className="compact-card shadow-none">
-          <CardContent className="flex flex-col items-center gap-4 p-6">
-            <div className="empty-state-icon">
-              <Download className="size-7" />
-            </div>
-            <div className="text-center">
-              <CardTitle className="mb-1 text-base">Export file</CardTitle>
-              <CardDescription>
-                Download a JSON file with all your data. Use it to move this setup to another computer.
-              </CardDescription>
-            </div>
-            <Button onClick={handleExport} disabled={exporting} className="w-full">
-              {exporting ? (
-                <>
-                  <Loader2 className="size-4 animate-spin" />
-                  Exporting...
-                </>
-              ) : (
-                <>
-                  <Download className="size-4" />
-                  Export file
-                </>
-              )}
+      <section className="compact-card divide-y">
+        <h2 className="px-4 py-3 text-sm font-medium">On this computer</h2>
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div className="min-w-0">
+            <Label htmlFor="folder-autosave" className="text-sm font-normal">
+              Save a backup automatically
+            </Label>
+            <p className="text-sm text-muted-foreground">
+              {folderSettings?.autosave === false
+                ? "Only when you choose Save a copy now."
+                : "A few seconds after a change, and again when the window closes."}
+            </p>
+          </div>
+          <Switch
+            id="folder-autosave"
+            checked={folderSettings?.autosave ?? true}
+            onCheckedChange={(enabled) => void handleFolderAutosave(enabled)}
+          />
+        </div>
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-sm">Backup folder</p>
+            <p className="truncate text-sm text-muted-foreground" title={folderSettings?.folder}>
+              {folderSettings?.folder ?? "Loading…"}
+            </p>
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <Button variant="outline" size="sm" onClick={() => void handleRevealFolder()}>
+              Show
             </Button>
-          </CardContent>
-        </Card>
-
-        <Card className="compact-card shadow-none">
-          <CardContent className="flex flex-col items-center gap-4 p-6">
-            <div className="empty-state-icon bg-warning/10 text-warning-foreground">
-              <Upload className="size-7" />
-            </div>
-            <div className="text-center">
-              <CardTitle className="mb-1 text-base">Import file</CardTitle>
-              <CardDescription>
-                Restore all data from a JSON file. This replaces everything currently stored on this computer.
-              </CardDescription>
-            </div>
-            <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={handleFileSelect} />
-            <Button variant="outline" onClick={() => fileRef.current?.click()} disabled={importing} className="w-full">
-              {importing ? (
-                <>
-                  <Loader2 className="size-4 animate-spin" />
-                  Importing...
-                </>
-              ) : (
-                <>
-                  <Upload className="size-4" />
-                  Choose file
-                </>
-              )}
+            {folderSettings?.custom ? (
+              <Button variant="outline" size="sm" onClick={() => void handleClearFolder()}>
+                Use app folder
+              </Button>
+            ) : null}
+            <Button variant="outline" size="sm" onClick={() => void handlePickFolder()} disabled={folderBusy === "pick"}>
+              {folderBusy === "pick" ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              Choose
             </Button>
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-sm">Latest copy</p>
+            <p className="text-sm text-muted-foreground">
+              Saved as {LATEST_BACKUP_NAME}. Restoring replaces everything on this computer.
+            </p>
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <Button variant="outline" size="sm" onClick={() => void handleWriteFolder()} disabled={folderBusy === "write"}>
+              {folderBusy === "write" ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              Save a copy now
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void handleReadFolder()} disabled={folderBusy === "read"}>
+              {folderBusy === "read" ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              Restore
+            </Button>
+          </div>
+        </div>
+      </section>
 
-      <Card className="compact-card shadow-none">
-        <CardContent className="settings-section gap-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="grid gap-1">
-              <div className="flex items-center gap-2">
-                <FolderOpen className="size-4 text-muted-foreground" aria-hidden />
-                <Label className="settings-section-title">Backup folder</Label>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Saves <code className="text-xs">{LATEST_BACKUP_NAME}</code>
-                {folderSettings?.autosave === false
-                  ? " when you press Save now."
-                  : " a few seconds after a change, and again when the window closes."}{" "}
-                The folder stays in the app data folder unless you choose another one.
-              </p>
-              <p className="truncate text-sm text-muted-foreground">{folderSettings?.folder ?? "Loading…"}</p>
-            </div>
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => void handleRevealFolder()}>
-                <FolderOpen className="size-3.5" />
-                Show
-              </Button>
-              {folderSettings?.custom ? (
-                <Button variant="outline" size="sm" onClick={() => void handleClearFolder()}>
-                  Use app folder
-                </Button>
-              ) : null}
-              <Button size="sm" onClick={() => void handlePickFolder()} disabled={folderBusy === "pick"}>
-                {folderBusy === "pick" ? <Loader2 className="size-3.5 animate-spin" /> : <FolderOpen className="size-3.5" />}
-                Choose folder
-              </Button>
-            </div>
+      <section className="compact-card divide-y">
+        <h2 className="px-4 py-3 text-sm font-medium">Move to another computer</h2>
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div>
+            <p className="text-sm">Export a file</p>
+            <p className="text-sm text-muted-foreground">A JSON file with everything stored here.</p>
           </div>
-          <div className="flex flex-col gap-4 border-t pt-4">
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" onClick={() => void handleWriteFolder()} disabled={folderBusy === "write"}>
-                {folderBusy === "write" ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
-                Save now
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => void handleReadFolder()} disabled={folderBusy === "read"}>
-                {folderBusy === "read" ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
-                Restore from folder
-              </Button>
-            </div>
-            <div className="flex items-start justify-between gap-4">
-              <div className="grid gap-1">
-                <Label htmlFor="folder-autosave" className="text-sm font-medium">
-                  Save automatically
-                </Label>
-                <p className="text-sm text-muted-foreground">
-                  {folderSettings?.autosave === false
-                    ? "Off, so the snapshot only changes when you press Save now."
-                    : "After local changes, and once more when the window closes."}
-                </p>
-              </div>
-              <Switch
-                id="folder-autosave"
-                checked={folderSettings?.autosave ?? true}
-                onCheckedChange={(enabled) => void handleFolderAutosave(enabled)}
-                aria-label="Save the backup automatically"
-              />
-            </div>
+          <Button variant="outline" size="sm" onClick={handleExport} disabled={exporting}>
+            {exporting ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+            Export
+          </Button>
+        </div>
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div>
+            <p className="text-sm">Import a file</p>
+            <p className="text-sm text-muted-foreground">Replaces everything currently stored on this computer.</p>
           </div>
-        </CardContent>
-      </Card>
-
-      <Alert className="bg-muted/20">
-        <Info />
-        <AlertTitle>About data storage</AlertTitle>
-        <AlertDescription>
-          <p>
-            All your data lives on this computer, and a snapshot is kept in the backup folder. Data does not leave
-            this computer unless you send emails or choose a folder that syncs elsewhere.
-          </p>
-          <p>
-            If the app ever starts empty, it offers that snapshot back. You can also restore it from here, or export a
-            file to move to another computer.
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Badge variant="outline">Servers</Badge>
-            <Badge variant="outline">Senders</Badge>
-            <Badge variant="outline">Lists</Badge>
-            <Badge variant="outline">Contacts</Badge>
-            <Badge variant="outline">Messages</Badge>
-            <Badge variant="outline">Deliveries</Badge>
-            <Badge variant="outline">Suppressed emails</Badge>
-            <Badge variant="outline">Tags</Badge>
-            <Badge variant="outline">Templates</Badge>
-          </div>
-        </AlertDescription>
-      </Alert>
+          <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={handleFileSelect} />
+          <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={importing}>
+            {importing ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+            Choose file
+          </Button>
+        </div>
+      </section>
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <DialogContent>

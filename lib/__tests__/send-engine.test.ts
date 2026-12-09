@@ -24,6 +24,7 @@ function log(email: string, status: SendLog["status"], id: number): SendLog {
   return {
     id,
     newsletterId: 1,
+    run: 0,
     contactEmail: email,
     contactName: email,
     status,
@@ -66,6 +67,7 @@ describe("sendLogWritePayload", () => {
     expect(
       sendLogWritePayload({
         newsletterId: 1,
+        run: 0,
         contactEmail: "Ada@Example.com",
         contactName: "Ada",
         status: "sent",

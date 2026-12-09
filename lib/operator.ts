@@ -1,3 +1,6 @@
+import { effectiveContactStatus, type ContactStatus } from "@/lib/contact-status"
+import type { TemplateMode } from "@/lib/db"
+
 export function copyName(name: string): string {
   const trimmed = name.trim() || "Untitled"
   return `${trimmed} (copy)`
@@ -42,14 +45,15 @@ export function filterSendLogs<
   })
 }
 
-export type SubscriptionFilter = "all" | "subscribed" | "unsubscribed"
+export type SubscriptionFilter = "all" | "subscribed" | "pending" | "unsubscribed" | "cleaned" | "archived"
 
 export function filterContacts<
-  T extends { email: string; firstName: string; lastName: string; unsubscribed: boolean },
+  T extends { email: string; firstName: string; lastName: string; unsubscribed: boolean; status?: ContactStatus },
 >(contacts: T[], query: string, subscription: SubscriptionFilter): T[] {
   return contacts.filter((contact) => {
-    if (subscription === "subscribed" && contact.unsubscribed) return false
-    if (subscription === "unsubscribed" && !contact.unsubscribed) return false
+    // `unsubscribed` stays the on-disk truth for pre-v12 rows, so the status is always read
+    // through `effectiveContactStatus` rather than the raw field.
+    if (subscription !== "all" && effectiveContactStatus(contact) !== subscription) return false
     return matchesQuery(query, contact.email, contact.firstName, contact.lastName)
   })
 }
@@ -60,8 +64,17 @@ export function isSendReady(flags: {
   listsReady: boolean
   hasRecipients: boolean
   subjectReady: boolean
+  /** Absent means no segment is attached, which is always a usable audience. */
+  segmentReady?: boolean
 }): boolean {
-  return flags.senderReady && flags.smtpReady && flags.listsReady && flags.hasRecipients && flags.subjectReady
+  return (
+    flags.senderReady &&
+    flags.smtpReady &&
+    flags.listsReady &&
+    flags.hasRecipients &&
+    flags.subjectReady &&
+    flags.segmentReady !== false
+  )
 }
 
 export type CampaignDraftFields = {
@@ -70,8 +83,11 @@ export type CampaignDraftFields = {
   preheader: string
   senderId: number | null
   listIds: number[]
+  segmentId?: number | null
+  templateMode?: TemplateMode
   utmEnabled: boolean
-  htmlContent: string
+  /** The stored envelope, already serialized deterministically by `serializeStoredContent`. */
+  contentJson: string
 }
 
 export function campaignDraftSnapshot(draft: CampaignDraftFields): string {
@@ -81,8 +97,10 @@ export function campaignDraftSnapshot(draft: CampaignDraftFields): string {
     preheader: draft.preheader ?? "",
     senderId: draft.senderId,
     listIds: draft.listIds,
+    segmentId: draft.segmentId ?? null,
+    templateMode: draft.templateMode ?? "document",
     utmEnabled: draft.utmEnabled ?? false,
-    htmlContent: draft.htmlContent,
+    contentJson: draft.contentJson,
   })
 }
 

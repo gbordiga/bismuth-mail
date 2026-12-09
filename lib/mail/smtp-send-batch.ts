@@ -1,11 +1,12 @@
 import nodemailer, { type Transporter } from "nodemailer"
 import { smtpSendBatchSchema } from "@/lib/validations"
-import { collectMailAttachments } from "@/lib/attachments"
-import type { EditorBlock } from "@/lib/email-builder"
+import { collectDocumentAttachments } from "@/lib/attachments"
+import { toStoredContent, type StoredContent } from "@/lib/email-document"
 import { htmlToPlainText } from "@/lib/html-text"
 import { replaceMergeFields, type MergeContact } from "@/lib/merge-fields"
 import { buildUnsubscribeMailto, renderCampaignHtml } from "@/lib/preview"
 import {
+  classifyDeliveryFailure,
   classifySmtpError,
   smtpErrorResponse,
   smtpSuccessResponse,
@@ -16,8 +17,6 @@ import { serializeUnknownError } from "@/lib/send-error"
 
 export const maxDuration = 300
 
-const TRANSIENT_CODES = new Set(["ECONNECTION", "ETIMEDOUT", "ESOCKET", "EENVELOPE"])
-
 let sendAborted = false
 
 export function abortActiveSend() {
@@ -26,16 +25,6 @@ export function abortActiveSend() {
 
 export function resetSendAbort() {
   sendAborted = false
-}
-
-function isTransientError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false
-  const msg = err.message || ""
-  const code = (err as NodeJS.ErrnoException).code || ""
-  if (TRANSIENT_CODES.has(code)) return true
-  if (/^(421|450|451)\b/.test(msg)) return true
-  if (/timeout|ECONNRESET|EPIPE/i.test(msg)) return true
-  return false
 }
 
 function sleep(ms: number): Promise<void> {
@@ -50,6 +39,12 @@ type SendResult = {
   attempts: number
   error?: string
   errorDetail?: string
+  providerMessageId?: string
+  /**
+   * The server refused this recipient for good (5xx). The recipient should be suppressed
+   * rather than retried on the next run.
+   */
+  permanent?: boolean
 }
 
 async function sendWithRetry(
@@ -62,21 +57,31 @@ async function sendWithRetry(
     html: string
     text: string
     headers?: Record<string, string>
-    attachments?: ReturnType<typeof collectMailAttachments>
+    attachments?: ReturnType<typeof collectDocumentAttachments>
   },
   maxRetries: number,
 ): Promise<SendResult> {
   let lastError = ""
   let lastErrorDetail = ""
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+  let permanent = false
+  let attempts = 0
+  for (attempts = 1; attempts <= maxRetries + 1; attempts++) {
     try {
-      await transporter.sendMail(mail)
-      return { email: mail.to, status: "sent", attempts: attempt + 1 }
+      const info = await transporter.sendMail(mail)
+      const messageId = typeof info?.messageId === "string" ? info.messageId : ""
+      return {
+        email: mail.to,
+        status: "sent",
+        attempts,
+        ...(messageId ? { providerMessageId: messageId } : {}),
+      }
     } catch (err: unknown) {
+      const failure = classifyDeliveryFailure(err)
       lastError = trimErrorMessage(err, "Unknown error")
       lastErrorDetail = serializeUnknownError(err)
-      if (attempt < maxRetries && isTransientError(err)) {
-        await sleep(Math.pow(2, attempt) * 1000)
+      permanent = failure.kind === "permanent"
+      if (!permanent && attempts <= maxRetries && failure.kind === "transient") {
+        await sleep(Math.pow(2, attempts - 1) * 1000)
       } else {
         break
       }
@@ -85,9 +90,10 @@ async function sendWithRetry(
   return {
     email: mail.to,
     status: "failed",
-    attempts: maxRetries + 1,
+    attempts: Math.min(attempts, maxRetries + 1),
     error: lastError,
     errorDetail: lastErrorDetail,
+    ...(permanent ? { permanent } : {}),
   }
 }
 
@@ -96,7 +102,9 @@ async function processBatchWithWorkerPool(args: {
   delayMs: number
   maxConnections: number
   subjectTemplate: string
-  blocks: EditorBlock[]
+  content: StoredContent
+  templateMode: "document" | "html"
+  templateHtml: string
   signature: string
   unsubscribeEmail: string
   preheader: string
@@ -107,14 +115,16 @@ async function processBatchWithWorkerPool(args: {
   maxRetries: number
   fromHeader: string
   replyToHeader: string
-  attachments: ReturnType<typeof collectMailAttachments>
+  attachments: ReturnType<typeof collectDocumentAttachments>
 }): Promise<SendResult[]> {
   const {
     contacts,
     delayMs,
     maxConnections,
     subjectTemplate,
-    blocks,
+    content,
+    templateMode,
+    templateHtml,
     signature,
     unsubscribeEmail,
     preheader,
@@ -159,7 +169,7 @@ async function processBatchWithWorkerPool(args: {
       const mailtoHref = buildUnsubscribeMailto(unsubscribeEmail, contact.email)
       const subject = replaceMergeFields(subjectTemplate, contact)
       const html = renderCampaignHtml({
-        blocks,
+        content,
         signature,
         unsubscribeHref: mailtoHref,
         contact,
@@ -168,6 +178,8 @@ async function processBatchWithWorkerPool(args: {
         utmEnabled,
         campaignName,
         preview: false,
+        templateMode,
+        templateHtml,
       })
 
       results[index] = await sendWithRetry(
@@ -210,7 +222,9 @@ export async function POST(req: Request) {
       from,
       replyTo,
       subjectTemplate,
-      blocks,
+      content,
+      templateMode,
+      templateHtml,
       signature,
       unsubscribeEmail,
       preheader,
@@ -241,12 +255,16 @@ export async function POST(req: Request) {
       socketTimeout: 30000,
     })
 
+    const storedContent = toStoredContent(content)
+
     const results = await processBatchWithWorkerPool({
       contacts,
       delayMs,
       maxConnections,
       subjectTemplate,
-      blocks: blocks as EditorBlock[],
+      content: storedContent,
+      templateMode,
+      templateHtml,
       signature,
       unsubscribeEmail,
       preheader,
@@ -257,7 +275,7 @@ export async function POST(req: Request) {
       maxRetries,
       fromHeader,
       replyToHeader,
-      attachments: collectMailAttachments(blocks as EditorBlock[]),
+      attachments: collectDocumentAttachments(storedContent),
     })
 
     return smtpSuccessResponse({ results })

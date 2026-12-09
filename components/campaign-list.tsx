@@ -25,7 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useDbQuery } from "@/hooks/use-db-table"
-import { db, type EmailList, type Newsletter, type Sender } from "@/lib/db"
+import { db, type EmailList, type Newsletter, type Segment, type Sender } from "@/lib/db"
 import {
   campaignNewPath,
   campaignPhasePath,
@@ -57,12 +57,12 @@ function formatFrom(senders: Sender[], senderId: number | null) {
   return sender.name.trim() || sender.email
 }
 
-function formatTo(lists: EmailList[], listIds: number[]) {
+function formatTo(lists: EmailList[], listIds: number[], segmentName?: string | null) {
   if (listIds.length === 0) return "No recipients"
   const names = listIds.map((id) => lists.find((list) => list.id === id)?.name?.trim() || "Removed list")
-  if (names.length === 1) return names[0]
-  if (names.length === 2) return `${names[0]}, ${names[1]}`
-  return `${names[0]} +${names.length - 1}`
+  const audience =
+    names.length === 1 ? names[0] : names.length === 2 ? `${names[0]}, ${names[1]}` : `${names[0]} +${names.length - 1}`
+  return segmentName ? `${audience} · ${segmentName}` : audience
 }
 
 export function CampaignList() {
@@ -71,21 +71,32 @@ export function CampaignList() {
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null)
 
   const loadMail = useCallback(async () => {
-    const [newsletters, senders, lists] = await Promise.all([
+    const [newsletters, senders, lists, segments] = await Promise.all([
       db.newsletters.orderBy("createdAt").reverse().toArray(),
       db.senders.toArray(),
       db.emailLists.toArray(),
+      db.segments.toArray(),
     ])
-    return { newsletters, senders, lists }
+    return { newsletters, senders, lists, segments }
   }, [])
 
   const { data, reload, error } = useDbQuery(loadMail, {
     newsletters: [] as Newsletter[],
     senders: [] as Sender[],
     lists: [] as EmailList[],
+    segments: [] as Segment[],
   })
-  const { newsletters, senders, lists } = data
+  const { newsletters, senders, lists, segments } = data
   const visibleNewsletters = filterCampaigns(newsletters, campaignQuery)
+  const segmentNameById = new Map(segments.map((segment) => [segment.id, segment.name]))
+
+  function audienceLabel(nl: Newsletter) {
+    return formatTo(
+      lists,
+      nl.listIds,
+      nl.segmentId == null ? null : (segmentNameById.get(nl.segmentId) ?? "Removed segment"),
+    )
+  }
 
   useEffect(() => {
     if (error) toast.error(`Could not load mail: ${error}`)
@@ -110,6 +121,9 @@ export function CampaignList() {
       subject: copyName(subject),
       preheader: nl.preheader ?? "",
       utmEnabled: nl.utmEnabled ?? false,
+      // A copy is a fresh campaign: it starts at run 0 and keeps the audience choice (lists and
+      // segment) but never the source's delivery history.
+      run: 0,
       status: "draft",
       sentAt: null,
       createdAt: new Date(),
@@ -155,7 +169,7 @@ export function CampaignList() {
                   <span className="w-[9.5rem] shrink-0">From</span>
                   <span className="w-[8.5rem] shrink-0">To</span>
                   <span className="min-w-0 flex-1">Subject</span>
-                  <span className="w-[4.75rem] shrink-0">Status</span>
+                  <span className="w-[8.25rem] shrink-0">Status</span>
                   <span className="w-16 shrink-0 text-right">Date</span>
                 </div>
                 <span className="size-9 shrink-0" />
@@ -163,7 +177,7 @@ export function CampaignList() {
               {visibleNewsletters.map((nl) => {
                 const subject = nl.subject.trim() || "(no subject)"
                 const from = formatFrom(senders, nl.senderId)
-                const to = formatTo(lists, nl.listIds)
+                const to = audienceLabel(nl)
                 const when = mailWhen(nl.sentAt ?? nl.createdAt)
                 return (
                   <PageRow key={nl.id}>
@@ -175,11 +189,7 @@ export function CampaignList() {
                       <span className="flex min-w-0 flex-col gap-0.5 sm:hidden">
                         <span className="flex items-baseline gap-3">
                           <span className="min-w-0 flex-1 truncate text-sm font-medium">{from}</span>
-                          {nl.status === "draft" ||
-                          nl.status === "sending" ||
-                          nl.status === "sent_with_errors" ? (
-                            <CampaignStatusBadge status={nl.status} />
-                          ) : null}
+                          <CampaignStatusBadge status={nl.status} />
                           <time
                             className="shrink-0 text-xs text-muted-foreground"
                             dateTime={(nl.sentAt ?? nl.createdAt)?.toISOString?.() ?? undefined}
@@ -194,12 +204,8 @@ export function CampaignList() {
                         <span className="w-[9.5rem] shrink-0 truncate text-sm font-medium">{from}</span>
                         <span className="w-[8.5rem] shrink-0 truncate text-sm text-muted-foreground">{to}</span>
                         <span className="min-w-0 flex-1 truncate text-sm">{subject}</span>
-                        <span className="flex w-[4.75rem] shrink-0 items-center">
-                          {nl.status === "draft" ||
-                          nl.status === "sending" ||
-                          nl.status === "sent_with_errors" ? (
-                            <CampaignStatusBadge status={nl.status} />
-                          ) : null}
+                        <span className="flex w-[8.25rem] shrink-0 items-center">
+                          <CampaignStatusBadge status={nl.status} />
                         </span>
                         <time
                           className="w-16 shrink-0 text-right text-xs text-muted-foreground"

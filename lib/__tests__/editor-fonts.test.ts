@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import {
   EDITOR_FONTS,
+  editorFontFace,
   emailFontFamily,
   editorFontById,
   editorFontsStylesheetUrl,
@@ -9,7 +10,7 @@ import {
 
 describe("editor fonts", () => {
   it("exposes a dedicated modern free set without legacy faces", () => {
-    expect(EDITOR_FONTS.length).toBeGreaterThanOrEqual(8)
+    expect(EDITOR_FONTS).toHaveLength(10)
     expect(EDITOR_FONTS[0]?.id).toBe("default")
     expect(new Set(EDITOR_FONTS.map((font) => font.id)).size).toBe(EDITOR_FONTS.length)
     const labels = EDITOR_FONTS.map((font) => font.label.toLowerCase()).join(" ")
@@ -23,6 +24,9 @@ describe("editor fonts", () => {
 
   it("matches face / computed font strings back to curated fonts", () => {
     expect(matchEditorFont("Inter")?.id).toBe("inter")
+    expect(matchEditorFont("Inter Variable")?.id).toBe("inter")
+    expect(editorFontFace(editorFontById("inter"))).toBe("Inter Variable")
+    expect(editorFontFace(editorFontById("default"))).toBe("IBM Plex Sans")
     expect(matchEditorFont(`"JetBrains Mono"`)?.id).toBe("jetbrains-mono")
     expect(matchEditorFont("Comic Sans MS")).toBeNull()
   })

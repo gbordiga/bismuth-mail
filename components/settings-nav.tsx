@@ -1,11 +1,11 @@
 "use client"
 
 import { usePathname } from "@/components/router-compat"
-import { HardDrive, Mail, Server } from "lucide-react"
+import { HardDrive, Mail, Send } from "lucide-react"
 import { PageTab, PageTabs } from "@/components/page-layout"
 
 const items = [
-  { href: "/smtp", label: "SMTP", icon: Server },
+  { href: "/smtp", label: "Delivery", icon: Send },
   { href: "/senders", label: "Senders", icon: Mail },
   { href: "/backup", label: "Data", icon: HardDrive },
 ] as const

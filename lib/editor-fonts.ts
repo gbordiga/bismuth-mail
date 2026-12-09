@@ -11,12 +11,15 @@ export type EditorFont = {
   cssVar?: string
 }
 
+/** Ten modern OFL faces. The first is the mail default. */
 export const EDITOR_FONTS: readonly EditorFont[] = [
   {
     id: "default",
-    label: "System",
+    label: "IBM Plex Sans",
     family: "var(--font-plex-sans), 'IBM Plex Sans', system-ui, sans-serif",
     kind: "default",
+    google: "IBM Plex Sans",
+    cssVar: "--font-plex-sans",
   },
   {
     id: "inter",
@@ -59,14 +62,6 @@ export const EDITOR_FONTS: readonly EditorFont[] = [
     cssVar: "--font-editor-source-serif",
   },
   {
-    id: "lora",
-    label: "Lora",
-    family: "var(--font-editor-lora), Lora, Georgia, serif",
-    kind: "serif",
-    google: "Lora",
-    cssVar: "--font-editor-lora",
-  },
-  {
     id: "literata",
     label: "Literata",
     family: "var(--font-editor-literata), Literata, Georgia, serif",
@@ -83,20 +78,20 @@ export const EDITOR_FONTS: readonly EditorFont[] = [
     cssVar: "--font-fraunces",
   },
   {
+    id: "lora",
+    label: "Lora",
+    family: "var(--font-editor-lora), Lora, Georgia, serif",
+    kind: "serif",
+    google: "Lora",
+    cssVar: "--font-editor-lora",
+  },
+  {
     id: "jetbrains-mono",
     label: "JetBrains Mono",
     family: "var(--font-editor-jetbrains), 'JetBrains Mono', ui-monospace, monospace",
     kind: "mono",
     google: "JetBrains Mono",
     cssVar: "--font-editor-jetbrains",
-  },
-  {
-    id: "source-code",
-    label: "Source Code",
-    family: "var(--font-editor-source-code), 'Source Code Pro', ui-monospace, monospace",
-    kind: "mono",
-    google: "Source Code Pro",
-    cssVar: "--font-editor-source-code",
   },
 ] as const
 
@@ -123,8 +118,6 @@ export function emailFontFamily(font: EditorFont): string {
       return "Fraunces, Georgia, 'Times New Roman', serif"
     case "jetbrains-mono":
       return "'JetBrains Mono', ui-monospace, Consolas, monospace"
-    case "source-code":
-      return "'Source Code Pro', ui-monospace, Consolas, monospace"
     default:
       return font.family
   }
@@ -133,10 +126,7 @@ export function emailFontFamily(font: EditorFont): string {
 /** Google Fonts CSS2 URL covering every curated webfont. */
 export function editorFontsStylesheetUrl(): string {
   const families = [
-    "IBM Plex Sans",
-    ...new Set(
-      EDITOR_FONTS.map((font) => font.google).filter((name): name is string => Boolean(name)),
-    ),
+    ...new Set(EDITOR_FONTS.map((font) => font.google).filter((name): name is string => Boolean(name))),
   ]
   const query = families
     .map((name) => {
@@ -151,6 +141,12 @@ export function editorFontsStylesheetUrl(): string {
     })
     .join("&")
   return `https://fonts.googleapis.com/css2?${query}&display=swap`
+}
+
+/** The face name actually registered by the self-hosted file. */
+export function editorFontFace(font: EditorFont): string {
+  if (!font.google || font.id === "default") return "IBM Plex Sans"
+  return `${font.google} Variable`
 }
 
 export function editorFontById(id: string): EditorFont {

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { POST } from "@/lib/mail/smtp-send-batch"
+import { campaignContent, contentWith } from "@/lib/__tests__/email-fixtures"
+import type { EmailNode } from "@/lib/email-document"
 
 const { sendMailMock, closeMock, createTransportMock } = vi.hoisted(() => {
   const sendMail = vi.fn()
@@ -21,6 +23,19 @@ vi.mock("nodemailer", () => ({
   },
 }))
 
+function imageNode(id: string): EmailNode {
+  return {
+    id,
+    type: "image",
+    attrs: {
+      src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      alt: "",
+      align: "center",
+      filename: "logo.png",
+    },
+  }
+}
+
 function buildValidBody() {
   return {
     smtp: {
@@ -38,14 +53,14 @@ function buildValidBody() {
     },
     replyTo: "",
     subjectTemplate: "Hi {{firstName}} from {{company}}",
-    blocks: [
+    content: contentWith([
       {
         id: "b1",
         type: "text",
-        content: "<p>Hello {{firstName}} {{lastName}} from {{company}}</p>",
-        props: {},
+        attrs: {},
+        content: [{ type: "text", text: "Hello {{firstName}} {{lastName}} from {{company}}" }],
       },
-    ],
+    ]),
     signature: "",
     unsubscribeEmail: "unsubscribe@example.com",
     contacts: [
@@ -124,21 +139,15 @@ describe("POST /api/smtp/send-batch", () => {
   it("forwards CID images and file attachments on send", async () => {
     sendMailMock.mockResolvedValue({ accepted: ["alice@example.com"] })
     const body = buildValidBody()
-    body.blocks = [
-      {
-        id: "hero",
-        type: "image",
-        content:
-          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-        props: { filename: "logo.png" },
-      },
+    body.content = contentWith([imageNode("hero")], [
       {
         id: "doc",
-        type: "attachment",
-        content: "data:application/pdf;base64,JVBERi0=",
-        props: { filename: "brief.pdf", mimeType: "application/pdf" },
+        filename: "brief.pdf",
+        mimeType: "application/pdf",
+        size: 8,
+        dataUrl: "data:application/pdf;base64,JVBERi0=",
       },
-    ]
+    ])
 
     const res = await POST(buildRequest(body))
     const data = await res.json()
@@ -208,23 +217,86 @@ describe("POST /api/smtp/send-batch", () => {
     })
   })
 
+  it("does not retry a hard bounce and flags it as permanent", async () => {
+    const hardBounce = Object.assign(new Error("550 5.1.1 The email account does not exist"), {
+      code: "EENVELOPE",
+      responseCode: 550,
+    })
+    sendMailMock.mockRejectedValue(hardBounce)
+
+    const res = await POST(buildRequest(buildValidBody()))
+    const data = await res.json()
+
+    // A 5xx rejection will fail identically every time; retrying burns connections and hides
+    // an address that should be suppressed.
+    expect(sendMailMock).toHaveBeenCalledTimes(1)
+    expect(data.results[0]).toMatchObject({ status: "failed", attempts: 1, permanent: true })
+  })
+
+  it("still retries a 4xx rejection", async () => {
+    const softBounce = Object.assign(new Error("450 4.2.0 Mailbox busy"), {
+      code: "EENVELOPE",
+      responseCode: 450,
+    })
+    sendMailMock.mockRejectedValueOnce(softBounce).mockResolvedValueOnce({ accepted: ["alice@example.com"] })
+
+    vi.useFakeTimers()
+    try {
+      const responsePromise = POST(buildRequest(buildValidBody()))
+      await vi.runAllTimersAsync()
+      const data = await (await responsePromise).json()
+
+      expect(sendMailMock).toHaveBeenCalledTimes(2)
+      expect(data.results[0]).toMatchObject({ status: "sent", attempts: 2 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not flag a transient failure as permanent", async () => {
+    const transient = Object.assign(new Error("Connection timeout"), { code: "ETIMEDOUT" })
+    sendMailMock.mockRejectedValue(transient)
+
+    vi.useFakeTimers()
+    try {
+      const responsePromise = POST(buildRequest(buildValidBody()))
+      await vi.runAllTimersAsync()
+      const data = await (await responsePromise).json()
+
+      expect(data.results[0].permanent).toBeUndefined()
+      expect(sendMailMock.mock.calls.length).toBeGreaterThan(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("sends the same preheader, postal address, and static UTM links as the preview renderer", async () => {
     sendMailMock.mockResolvedValue({ accepted: ["alice@example.com"] })
     const body = buildValidBody()
-    body.blocks = [
+    body.content = contentWith([
       {
         id: "b1",
         type: "text",
-        content: "<p>Hello {{firstName}}</p>",
-        props: {},
+        attrs: {},
+        content: [{ type: "text", text: "Hello {{firstName}}" }],
       },
       {
         id: "go",
         type: "button",
-        content: "Open",
-        props: { href: "https://example.com/hello" },
+        attrs: {
+          text: "Open",
+          href: "https://example.com/hello",
+          bgColor: "#3b82f6",
+          textColor: "#ffffff",
+          radius: 6,
+          paddingX: 28,
+          paddingY: 12,
+          align: "center",
+          fontSize: 14,
+          fontWeight: 600,
+        },
       },
-    ]
+    ])
     const req = buildRequest({
       ...body,
       preheader: "Preview {{firstName}}",
@@ -245,5 +317,48 @@ describe("POST /api/smtp/send-batch", () => {
     expect(html).toContain("mailto:unsubscribe@example.com")
     expect(html).not.toMatch(/mailto:[^"]*utm_/)
   })
-})
 
+  it("sends a full HTML document as written, without the document wrapper", async () => {
+    sendMailMock.mockResolvedValue({ accepted: ["alice@example.com"] })
+    const body = buildValidBody()
+    const templateHtml = `<!DOCTYPE html><html><head><title>{{campaign_name}}</title></head><body><table width="700"><tr><td>Client layout for {{firstName}}</td></tr></table><a href="{{unsubscribe_url}}">Leave</a></body></html>`
+
+    const res = await POST(
+      buildRequest({
+        ...body,
+        content: contentWith([]),
+        templateMode: "html",
+        templateHtml,
+        postalAddress: "1 Main St",
+      }),
+    )
+    const data = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(data.success).toBe(true)
+    const html = sendMailMock.mock.calls[0][0].html as string
+    expect(html).toContain('width="700"')
+    expect(html).toContain("Client layout for &lt;Alice&gt;")
+    expect(html).toContain('href="mailto:unsubscribe@example.com')
+    // The document renderer's wrapper and footer must not be added to an operator's document.
+    expect(html).not.toContain("email-wrapper")
+    expect(html).not.toContain("click here to send an unsubscribe request")
+  })
+
+  it("refuses an HTML campaign that carries nothing to render", async () => {
+    const body = buildValidBody()
+    const res = await POST(
+      buildRequest({ ...body, content: contentWith([]), templateMode: "html", templateHtml: "  " }),
+    )
+    expect(res.status).toBe(400)
+    expect(sendMailMock).not.toHaveBeenCalled()
+  })
+
+  it("refuses a document campaign with an empty document", async () => {
+    const body = buildValidBody()
+    const res = await POST(buildRequest({ ...body, content: contentWith([]) }))
+    expect(res.status).toBe(400)
+    expect(sendMailMock).not.toHaveBeenCalled()
+    expect(campaignContent().document.content.length).toBeGreaterThan(0)
+  })
+})

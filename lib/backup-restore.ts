@@ -12,6 +12,7 @@ function backupTables() {
     db.sendLogs,
     db.suppressedEmails,
     db.contactTags,
+    db.segments,
     db.templates,
   ]
 }
@@ -27,6 +28,7 @@ export function backupRowCount(payload: BackupPayload): number {
     payload.sendLogs.length +
     payload.suppressedEmails.length +
     payload.contactTags.length +
+    payload.segments.length +
     payload.templates.length
   )
 }
@@ -50,6 +52,7 @@ export async function restoreBackup(backup: BackupData): Promise<void> {
     sendLogs: await db.sendLogs.toArray(),
     suppressedEmails: await db.suppressedEmails.toArray(),
     contactTags: await db.contactTags.toArray(),
+    segments: await db.segments.toArray(),
     templates: await db.templates.toArray(),
   }
 
@@ -67,6 +70,9 @@ export async function restoreBackup(backup: BackupData): Promise<void> {
       }
       if (payload.contactTags.length > 0) {
         await db.contactTags.bulkAdd(payload.contactTags as Parameters<typeof db.contactTags.bulkAdd>[0])
+      }
+      if (payload.segments.length > 0) {
+        await db.segments.bulkAdd(payload.segments as Parameters<typeof db.segments.bulkAdd>[0])
       }
       if (payload.templates.length > 0) {
         await db.templates.bulkAdd(payload.templates as Parameters<typeof db.templates.bulkAdd>[0])
@@ -87,6 +93,9 @@ export async function restoreBackup(backup: BackupData): Promise<void> {
         }
         if (snapshot.contactTags.length > 0) {
           await db.contactTags.bulkAdd(snapshot.contactTags)
+        }
+        if (snapshot.segments.length > 0) {
+          await db.segments.bulkAdd(snapshot.segments)
         }
         if (snapshot.templates.length > 0) {
           await db.templates.bulkAdd(snapshot.templates)

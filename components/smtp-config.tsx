@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react"
 import { useRouter } from "@/components/router-compat"
 import { db, type SmtpConfig } from "@/lib/db"
+import { RESEND_LEGACY_HOST, inferDeliveryKind } from "@/lib/delivery-channel"
 import { copyName } from "@/lib/operator"
 import { useDbTable } from "@/hooks/use-db-table"
 import { Button } from "@/components/ui/button"
@@ -54,6 +55,7 @@ import { toast } from "sonner"
 import { desktopFetch } from "@/lib/desktop"
 
 const emptyConfig: Omit<SmtpConfig, "id" | "createdAt"> = {
+  kind: "smtp",
   name: "",
   host: "",
   port: 587,
@@ -65,18 +67,19 @@ const emptyConfig: Omit<SmtpConfig, "id" | "createdAt"> = {
 }
 
 const resendPreset: Omit<SmtpConfig, "id" | "createdAt"> = {
+  kind: "resend",
   name: "Resend",
-  host: "smtp.resend.com",
+  host: RESEND_LEGACY_HOST,
   port: 465,
   secure: true,
   username: "resend",
   password: "",
   delayMs: 0,
-  maxConnections: 2,
+  maxConnections: 1,
 }
 
-function isResendConfig(config: Pick<SmtpConfig, "host">) {
-  return config.host === "smtp.resend.com"
+function isResendConfig(config: { kind?: unknown; host?: unknown }) {
+  return inferDeliveryKind(config) === "resend"
 }
 
 export function SmtpConfigSection() {
@@ -154,6 +157,7 @@ export function SmtpConfigSection() {
   function openEdit(config: SmtpConfig) {
     setEditingId(config.id!)
     setForm({
+      kind: inferDeliveryKind(config),
       name: config.name,
       host: config.host,
       port: config.port,
@@ -367,9 +371,11 @@ export function SmtpConfigSection() {
                         : config.password
                           ? "Ready"
                           : "Needs key"
-                      : config.secure
-                        ? "TLS"
-                        : "STARTTLS"}
+                      : config.username && !config.password
+                        ? "Needs password"
+                        : config.secure
+                          ? "TLS"
+                          : "STARTTLS"}
                   </span>
                 </button>
                 <span className="hidden w-[11rem] shrink-0 truncate text-sm text-muted-foreground sm:block">
@@ -383,6 +389,10 @@ export function SmtpConfigSection() {
                   {resend ? (
                     <Badge variant="secondary">
                       {resendConnected ? "Resend connected" : config.password ? "Ready" : "Needs key"}
+                    </Badge>
+                  ) : config.username && !config.password ? (
+                    <Badge variant="outline" className="border-warning/40 text-warning-foreground">
+                      Needs password
                     </Badge>
                   ) : config.secure ? (
                     <Badge className="bg-success text-success-foreground">

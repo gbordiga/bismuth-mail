@@ -4,16 +4,17 @@ import { useState, useEffect, useCallback, useRef, type ReactNode } from "react"
 import { Link, useRouter } from "@/components/router-compat"
 import { liveQuery } from "dexie"
 import { useDbQuery } from "@/hooks/use-db-table"
-import { db, type Newsletter, type Sender, type EmailList, type Contact, type Template } from "@/lib/db"
+import { db, type Newsletter, type Sender, type EmailList, type Contact, type Template, type SmtpConfig, type TemplateMode } from "@/lib/db"
 import { useCampaignLeaveGuard } from "@/components/campaign-leave-context"
 import { Page } from "@/components/page-layout"
+import { SegmentEditorDialog } from "@/components/segment-editor"
 import { SendConfirmDialog, type SendConfirmFlags } from "@/components/send-confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
@@ -28,21 +29,14 @@ import {
 } from "@/components/ui/alert-dialog"
 import {
   Eye,
-  Type,
-  ImageIcon,
-  SeparatorHorizontal,
-  RectangleHorizontal,
-  ArrowUp,
-  ArrowDown,
-  Code,
+  MailCheck,
+  AlertTriangle,
   Check,
   ChevronDown,
+  Filter,
   SlidersHorizontal,
-  Braces,
-  Columns2,
   Upload,
   Paperclip,
-  Plus,
   Send,
   Trash2,
   X,
@@ -52,29 +46,49 @@ import {
   ScrollText,
 } from "lucide-react"
 import { toast } from "sonner"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { ColumnsBlockEditor } from "@/components/columns-block-editor"
-import { RichTextEditor } from "@/components/rich-text-editor"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Switch } from "@/components/ui/switch"
 
 import { cn } from "@/lib/utils"
-import { type BlockType, type EditorBlock, isEmptyEditorHtml } from "@/lib/email-builder"
+import {
+  DEFAULT_HTML_TEMPLATE,
+  HTML_TEMPLATE_PLACEHOLDERS,
+  HTML_TEMPLATE_PLACEHOLDER_HELP,
+  missingTemplatePlaceholders,
+} from "@/lib/html-template"
+import { isSendableContact } from "@/lib/contact-status"
 import {
   ATTACHMENT_MAX_BYTES,
-  IMAGE_MAX_BYTES,
+  ATTACHMENT_TOTAL_MAX_BASE64_BYTES,
   MAX_CAMPAIGN_ATTACHMENTS,
+  attachmentProblems,
   formatFileSize,
-  isAllowedImageMime,
-  listCampaignAttachments,
-  mergeCampaignBlocks,
+  isBlockedAttachment,
+  listDocumentAttachments,
+  measureAttachmentBudget,
   parseDataUrl,
-  splitCampaignBlocks,
 } from "@/lib/attachments"
-import { serializeColumnsContent } from "@/lib/columns"
-import { buildCampaignPreviewHtml, buildCampaignPreviewPreheader, buildCampaignPreviewSubject } from "@/lib/preview"
+import {
+  createStoredAttachment,
+  parseStoredContent,
+  serializeStoredContent,
+  storedContentFrom,
+  templateContentFrom,
+  type EmailDocument,
+  type StoredAttachment,
+  type StoredContent,
+  withTypingSurface,
+} from "@/lib/email-document"
+import { BodyEditor, templateDocumentFromContent } from "@/components/email-editor-body"
+import { buildCampaignPreviewHtml, buildCampaignPreviewPreheader, buildCampaignPreviewSubject, campaignDocumentWarnings } from "@/lib/preview"
 import { resolveCampaignRecipients, saveCampaignDraft } from "@/lib/repositories/campaign-repository"
-import { blocksForTemplate } from "@/lib/templates"
+import { parseSegmentRow } from "@/lib/repositories/segment-repository"
+import { segmentDefinitionProblem } from "@/lib/segments"
+import { loadDeliveredSendLogs, startNewCampaignRun } from "@/lib/repositories/send-log-repository"
+import { summarizeFrequencyCap, type FrequencyCapSummary } from "@/lib/frequency-cap"
+import { sendTestEmail } from "@/lib/test-send"
+import { ensureResendAccessToken } from "@/lib/resend-auth"
+import { isValidEmail, normalizeEmail } from "@/lib/email"
 import {
   campaignDraftSnapshot,
   campaignLeaveAction,
@@ -87,49 +101,6 @@ import {
 import { useSending } from "@/lib/sending-context"
 import { registerCloseFlush } from "@/lib/close-guard"
 
-function generateId() {
-  return Math.random().toString(36).substring(2, 9)
-}
-
-function normalizeBlocks(blocks: EditorBlock[]): EditorBlock[] {
-  return blocks.map((block) =>
-    block.type === "text" && isEmptyEditorHtml(block.content) ? { ...block, content: "" } : block,
-  )
-}
-
-function blocksFromNewsletter(newsletter: Newsletter | null): EditorBlock[] {
-  if (!newsletter) return [createBlock("text")]
-  try {
-    return normalizeBlocks(JSON.parse(newsletter.htmlContent))
-  } catch {
-    return [{ id: generateId(), type: "html", content: newsletter.htmlContent, props: {} }]
-  }
-}
-
-function createBlock(type: BlockType): EditorBlock {
-  switch (type) {
-    case "text":
-      return { id: generateId(), type, content: "", props: {} }
-    case "image":
-      return { id: generateId(), type, content: "", props: { alt: "", width: "100%", align: "center" } }
-    case "button":
-      return {
-        id: generateId(),
-        type,
-        content: "Click Here",
-        props: { href: "https://", bgColor: "#3b82f6", textColor: "#ffffff", align: "center" },
-      }
-    case "divider":
-      return { id: generateId(), type, content: "", props: { color: "#e5e7eb", thickness: "1" } }
-    case "html":
-      return { id: generateId(), type, content: "<div>\n  \n</div>", props: {} }
-    case "columns":
-      return { id: generateId(), type, content: serializeColumnsContent({ left: [], right: [] }), props: {} }
-    case "attachment":
-      return { id: generateId(), type, content: "", props: { filename: "", mimeType: "", size: "0" } }
-  }
-}
-
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -137,6 +108,22 @@ function readFileAsDataUrl(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error ?? new Error("Could not read file"))
     reader.readAsDataURL(file)
   })
+}
+
+/**
+ * A campaign's authored content as the composer holds it. The envelope is rebuilt from these
+ * two fields on every save, so serialization stays deterministic and a dirty check can compare
+ * strings.
+ */
+function contentFromNewsletter(newsletter: Newsletter | null): StoredContent {
+  if (!newsletter || newsletter.templateMode === "html") {
+    return storedContentFrom(withTypingSurface({ type: "doc", content: [] }))
+  }
+  const parsed = parseStoredContent(newsletter.contentJson)
+  if (parsed) return storedContentFrom(withTypingSurface(parsed.document), parsed.attachments)
+  // A row written before the document model has no readable content: it opens empty rather
+  // than pretending an old block array is a document.
+  return storedContentFrom(withTypingSurface({ type: "doc", content: [] }))
 }
 
 function FilePickerButton({
@@ -196,8 +183,6 @@ function FilePickerButton({
   )
 }
 
-type ContentBlockType = Exclude<BlockType, "attachment">
-
 function FieldHint({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   return (
@@ -233,11 +218,17 @@ function ComposeToField({
   selectedListIds,
   onToggle,
   listCounts,
+  segmentName,
+  segmentCount,
+  onOpenSegments,
 }: {
   lists: EmailList[]
   selectedListIds: number[]
   onToggle: (id: number) => void
   listCounts: Record<number, number>
+  segmentName: string | null
+  segmentCount: number | null
+  onOpenSegments: () => void
 }) {
   const [open, setOpen] = useState(false)
   const selected = selectedListIds.map((id) => {
@@ -297,6 +288,12 @@ function ComposeToField({
                 </span>
               ))
             )}
+            {segmentName ? (
+              <span className="inline-flex max-w-full items-center gap-1 rounded-md border border-dashed px-2 py-0.5 text-xs">
+                <Filter className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="truncate">{segmentName}</span>
+              </span>
+            ) : null}
           </span>
           <ChevronDown className="size-4 shrink-0 opacity-50" />
         </button>
@@ -335,533 +332,84 @@ function ComposeToField({
             )
           })}
         </div>
+        <div className="mt-1 border-t pt-1">
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+            onClick={() => {
+              setOpen(false)
+              onOpenSegments()
+            }}
+          >
+            <Filter className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{segmentName ? "Change segment" : "Narrow with a segment"}</span>
+            {segmentCount != null ? (
+              <Badge variant="secondary" className="h-5 min-w-5 justify-center px-1.5 tabular-nums">
+                {segmentCount}
+              </Badge>
+            ) : null}
+          </button>
+        </div>
       </PopoverContent>
     </Popover>
   )
 }
 
-function BlockChrome({
-  canInsertField,
+function HtmlTemplateEditor({
+  value,
+  onChange,
   mergeFields,
-  onInsertField,
-  onMoveUp,
-  onMoveDown,
-  onRemove,
-  disableUp,
-  disableDown,
-  bare = false,
-  showReorder = true,
 }: {
-  canInsertField: boolean
+  value: string
+  onChange: (value: string) => void
   mergeFields: string[]
-  onInsertField: (field: string) => void
-  onMoveUp: () => void
-  onMoveDown: () => void
-  onRemove: () => void
-  disableUp: boolean
-  disableDown: boolean
-  bare?: boolean
-  showReorder?: boolean
 }) {
-  return (
-    <div
-      className={cn(
-        "flex shrink-0 items-center",
-        bare ? "gap-0.5" : "rounded-md border bg-muted/30 p-0.5",
-      )}
-    >
-      {canInsertField && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs">
-              <Braces className="mr-1 size-3.5" />
-              Field
-              <ChevronDown className="ml-0.5 size-3" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            {mergeFields.map((field) => (
-              <DropdownMenuItem key={field} onClick={() => onInsertField(field)}>
-                {`{{${field}}}`}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-      {showReorder && (
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                aria-label="Move block up"
-                onClick={onMoveUp}
-                disabled={disableUp}
-              >
-                <ArrowUp className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Move up</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                aria-label="Move block down"
-                onClick={onMoveDown}
-                disabled={disableDown}
-              >
-                <ArrowDown className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Move down</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7 text-muted-foreground hover:text-destructive"
-                aria-label="Remove block"
-                onClick={onRemove}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Remove</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      )}
-    </div>
-  )
-}
-
-function BlockEditor({
-  blocks,
-  setBlocks,
-  mergeFields,
-  footer,
-}: {
-  blocks: EditorBlock[]
-  setBlocks: (blocks: EditorBlock[]) => void
-  mergeFields: string[]
-  footer?: ReactNode
-}) {
-  const [activeBlockId, setActiveBlockId] = useState<string | null>(null)
-
-  function addBlock(type: ContentBlockType) {
-    setBlocks([...blocks, createBlock(type)])
-  }
-
-  function updateBlock(id: string, updates: Partial<EditorBlock>) {
-    setBlocks(blocks.map((b) => (b.id === id ? { ...b, ...updates } : b)))
-  }
-
-  function removeBlock(id: string) {
-    setBlocks(blocks.filter((b) => b.id !== id))
-    if (activeBlockId === id) setActiveBlockId(null)
-  }
-
-  function moveBlock(id: string, dir: -1 | 1) {
-    const idx = blocks.findIndex((b) => b.id === id)
-    if (idx < 0) return
-    const newIdx = idx + dir
-    if (newIdx < 0 || newIdx >= blocks.length) return
-    const newBlocks = [...blocks]
-    const temp = newBlocks[idx]
-    newBlocks[idx] = newBlocks[newIdx]
-    newBlocks[newIdx] = temp
-    setBlocks(newBlocks)
-  }
-
-  function blockChrome(block: EditorBlock, idx: number, bare = false) {
-    return (
-      <BlockChrome
-        bare={bare}
-        showReorder={blocks.length > 1}
-        canInsertField={
-          (block.type === "text" || block.type === "html" || block.type === "button") && mergeFields.length > 0
-        }
-        mergeFields={mergeFields}
-        onInsertField={(field) => insertMergeField(block.id, field)}
-        onMoveUp={() => moveBlock(block.id, -1)}
-        onMoveDown={() => moveBlock(block.id, 1)}
-        onRemove={() => removeBlock(block.id)}
-        disableUp={idx === 0}
-        disableDown={idx === blocks.length - 1}
-      />
-    )
-  }
-
-  function insertMergeField(blockId: string, field: string) {
-    const block = blocks.find((b) => b.id === blockId)
-    if (!block) return
-    const tag = `{{${field}}}`
-    if (block.type === "text" || block.type === "html" || block.type === "button") {
-      updateBlock(blockId, { content: block.content + tag })
-    }
-  }
-
-  async function handleImageUpload(block: EditorBlock, file: File) {
-    if (!isAllowedImageMime(file.type)) {
-      toast.error("Use a JPEG, PNG, GIF, or WebP image")
-      return
-    }
-    if (file.size > IMAGE_MAX_BYTES) {
-      toast.error(`Images must be ${formatFileSize(IMAGE_MAX_BYTES)} or smaller`)
-      return
-    }
-    try {
-      const content = await readFileAsDataUrl(file)
-      updateBlock(block.id, {
-        content,
-        props: {
-          ...block.props,
-          filename: file.name,
-          mimeType: file.type,
-          size: String(file.size),
-        },
-      })
-    } catch {
-      toast.error("Could not read that image")
-    }
-  }
+  const missing = missingTemplatePlaceholders(value)
+  const missingRequired = missing.filter((name) => name === "unsubscribe_url")
 
   return (
-    <div className="flex min-h-[320px] flex-col">
-      <div className="flex w-full flex-col">
-      {blocks.length === 0 && (
-        <div className="flex flex-col items-start gap-1 px-6 py-10">
-          <p className="text-sm font-medium">This message is empty</p>
-          <p className="text-sm text-muted-foreground">Insert text, an image, or a button.</p>
-        </div>
-      )}
-      {blocks.map((block, idx) => {
-        const isPrimaryText =
-          block.type === "text" && blocks.find((item) => item.type === "text")?.id === block.id
-        return (
-        <div
-          key={block.id}
-          className={cn("group py-2", activeBlockId === block.id && blocks.length > 1 && "bg-muted/15")}
-          onClick={() => setActiveBlockId(block.id)}
-        >
-          <div className={block.type === "text" ? undefined : "px-6"}>
-            {block.type !== "text" && <div className="mb-1 flex justify-end">{blockChrome(block, idx)}</div>}
-            {block.type === "text" && (
-              <RichTextEditor
-                variant="letter"
-                placeholder="Write your message"
-                value={block.content}
-                onChange={(html) => updateBlock(block.id, { content: html })}
-                toolbarEnd={blockChrome(block, idx, true)}
-                toolbarExtra={
-                  isPrimaryText ? (
-                    <>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button type="button" variant="ghost" size="sm" className="h-7 px-2">
-                            <Plus className="size-3.5" />
-                            Insert
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="start">
-                          <DropdownMenuItem onClick={() => addBlock("text")}>
-                            <Type className="size-3.5" />
-                            Text
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => addBlock("image")}>
-                            <ImageIcon className="size-3.5" />
-                            Image
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => addBlock("button")}>
-                            <RectangleHorizontal className="size-3.5" />
-                            Button
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => addBlock("divider")}>
-                            <SeparatorHorizontal className="size-3.5" />
-                            Divider
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => addBlock("html")}>
-                            <Code className="size-3.5" />
-                            HTML
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => addBlock("columns")}>
-                            <Columns2 className="size-3.5" />
-                            Columns
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                      {footer}
-                    </>
-                  ) : undefined
-                }
-              />
-            )}
-            {block.type === "image" && (
-              <div className="grid gap-3">
-                {parseDataUrl(block.content) ? (
-                  <div className="grid gap-2">
-                    <div className="overflow-hidden rounded-md border bg-muted/30">
-                      <img
-                        src={block.content}
-                        alt={block.props.alt || block.props.filename || "Uploaded image"}
-                        className="mx-auto max-h-48 object-contain"
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                        {block.props.filename || "Uploaded image"}
-                        {Number(block.props.size) > 0 ? ` · ${formatFileSize(Number(block.props.size))}` : ""}
-                      </p>
-                      <FilePickerButton
-                        id={`image-upload-${block.id}`}
-                        accept="image/jpeg,image/png,image/gif,image/webp"
-                        label="Replace"
-                        onFile={(file) => void handleImageUpload(block, file)}
-                      />
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          updateBlock(block.id, {
-                            content: "",
-                            props: { ...block.props, filename: "", mimeType: "", size: "0" },
-                          })
-                        }
-                      >
-                        <X className="mr-1 size-3.5" />
-                        Remove
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid gap-2">
-                    <div className="grid gap-1">
-                      <Label className="text-xs">Image URL</Label>
-                      <Input
-                        value={block.content}
-                        onChange={(e) => updateBlock(block.id, { content: e.target.value })}
-                        placeholder="https://example.com/image.jpg"
-                        className="text-xs"
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <FilePickerButton
-                        id={`image-upload-${block.id}`}
-                        accept="image/jpeg,image/png,image/gif,image/webp"
-                        label="Upload image"
-                        onFile={(file) => void handleImageUpload(block, file)}
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        JPEG, PNG, GIF, or WebP · max {formatFileSize(IMAGE_MAX_BYTES)}
-                      </p>
-                    </div>
-                  </div>
-                )}
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="grid gap-1">
-                    <Label className="text-xs">Alt Text</Label>
-                    <Input
-                      value={block.props.alt || ""}
-                      onChange={(e) => updateBlock(block.id, { props: { ...block.props, alt: e.target.value } })}
-                      className="text-xs"
-                    />
-                  </div>
-                  <div className="grid gap-1">
-                    <Label className="text-xs">Width</Label>
-                    <Input
-                      value={block.props.width || "100%"}
-                      onChange={(e) => updateBlock(block.id, { props: { ...block.props, width: e.target.value } })}
-                      className="text-xs"
-                    />
-                  </div>
-                  <div className="grid gap-1">
-                    <Label className="text-xs">Align</Label>
-                    <Select
-                      value={block.props.align || "center"}
-                      onValueChange={(v) => updateBlock(block.id, { props: { ...block.props, align: v } })}
-                    >
-                      <SelectTrigger className="text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="left">Left</SelectItem>
-                        <SelectItem value="center">Center</SelectItem>
-                        <SelectItem value="right">Right</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </div>
-            )}
-            {block.type === "button" && (
-              <div className="grid gap-3">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="grid gap-1">
-                    <Label className="text-xs">Button Text</Label>
-                    <Input
-                      value={block.content}
-                      onChange={(e) => updateBlock(block.id, { content: e.target.value })}
-                      className="text-xs"
-                    />
-                  </div>
-                  <div className="grid gap-1">
-                    <Label className="text-xs">URL</Label>
-                    <Input
-                      value={block.props.href || ""}
-                      onChange={(e) => updateBlock(block.id, { props: { ...block.props, href: e.target.value } })}
-                      className="text-xs"
-                    />
-                  </div>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="grid gap-1">
-                    <Label className="text-xs">BG Color</Label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="color"
-                        value={block.props.bgColor || "#3b82f6"}
-                        onChange={(e) => updateBlock(block.id, { props: { ...block.props, bgColor: e.target.value } })}
-                        className="size-7 cursor-pointer rounded border"
-                      />
-                      <Input
-                        value={block.props.bgColor || "#3b82f6"}
-                        onChange={(e) => updateBlock(block.id, { props: { ...block.props, bgColor: e.target.value } })}
-                        className="text-xs"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid gap-1">
-                    <Label className="text-xs">Text Color</Label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="color"
-                        value={block.props.textColor || "#ffffff"}
-                        onChange={(e) =>
-                          updateBlock(block.id, { props: { ...block.props, textColor: e.target.value } })
-                        }
-                        className="size-7 cursor-pointer rounded border"
-                      />
-                      <Input
-                        value={block.props.textColor || "#ffffff"}
-                        onChange={(e) =>
-                          updateBlock(block.id, { props: { ...block.props, textColor: e.target.value } })
-                        }
-                        className="text-xs"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid gap-1">
-                    <Label className="text-xs">Align</Label>
-                    <Select
-                      value={block.props.align || "center"}
-                      onValueChange={(v) => updateBlock(block.id, { props: { ...block.props, align: v } })}
-                    >
-                      <SelectTrigger className="text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="left">Left</SelectItem>
-                        <SelectItem value="center">Center</SelectItem>
-                        <SelectItem value="right">Right</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </div>
-            )}
-            {block.type === "divider" && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="grid gap-1">
-                  <Label className="text-xs">Color</Label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      value={block.props.color || "#e5e7eb"}
-                      onChange={(e) => updateBlock(block.id, { props: { ...block.props, color: e.target.value } })}
-                      className="size-7 cursor-pointer rounded border"
-                    />
-                    <Input
-                      value={block.props.color || "#e5e7eb"}
-                      onChange={(e) => updateBlock(block.id, { props: { ...block.props, color: e.target.value } })}
-                      className="text-xs"
-                    />
-                  </div>
-                </div>
-                <div className="grid gap-1">
-                  <Label className="text-xs">Thickness (px)</Label>
-                  <Input
-                    type="number"
-                    value={block.props.thickness || "1"}
-                    onChange={(e) => updateBlock(block.id, { props: { ...block.props, thickness: e.target.value } })}
-                    className="text-xs"
-                  />
-                </div>
-              </div>
-            )}
-            {block.type === "html" && (
-              <Textarea
-                className="min-h-[100px] font-mono text-xs"
-                value={block.content}
-                onChange={(e) => updateBlock(block.id, { content: e.target.value })}
-                placeholder="<div>Your raw HTML...</div>"
-              />
-            )}
-            {block.type === "columns" && (
-              <ColumnsBlockEditor
-                content={block.content}
-                mergeFields={mergeFields}
-                onChange={(content) => updateBlock(block.id, { content })}
-              />
-            )}
-          </div>
-        </div>
-        )
-      })}
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-4">
+      <div className="grid gap-2 py-3">
+        <Label htmlFor="nl-template-html" className="text-xs">
+          Paste a complete HTML document
+        </Label>
+        <Textarea
+          id="nl-template-html"
+          className="min-h-[320px] font-mono text-xs"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          spellCheck={false}
+          placeholder="<!DOCTYPE html>…"
+        />
+      </div>
 
-      {!blocks.some((block) => block.type === "text") && (
-        <div className="flex flex-wrap items-center gap-2 border-t px-6 py-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="sm">
-                <Plus className="size-3.5" />
-                Insert
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onClick={() => addBlock("text")}>
-                <Type className="size-3.5" />
-                Text
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => addBlock("image")}>
-                <ImageIcon className="size-3.5" />
-                Image
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => addBlock("button")}>
-                <RectangleHorizontal className="size-3.5" />
-                Button
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => addBlock("divider")}>
-                <SeparatorHorizontal className="size-3.5" />
-                Divider
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => addBlock("html")}>
-                <Code className="size-3.5" />
-                HTML
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => addBlock("columns")}>
-                <Columns2 className="size-3.5" />
-                Columns
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {footer}
-        </div>
-      )}
+      <div className="grid gap-2 rounded-md border bg-muted/20 px-3 py-2.5">
+        <p className="text-xs font-medium text-foreground">Placeholders</p>
+        <ul className="grid gap-1 text-xs text-muted-foreground">
+          {HTML_TEMPLATE_PLACEHOLDERS.map((name) => (
+            <li key={name} className="flex flex-wrap items-baseline gap-1.5">
+              <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[11px]">{`{{${name}}}`}</code>
+              <span>{HTML_TEMPLATE_PLACEHOLDER_HELP[name]}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="text-xs text-muted-foreground">
+          Contact fields such as {mergeFields.slice(0, 3).map((field) => `{{${field}}}`).join(", ")} are replaced per
+          recipient.
+        </p>
+        <p className="text-xs text-muted-foreground">
+          This mode sends your document exactly as written: the sender signature and the mailing footer are not added,
+          so include them here if you want them.
+        </p>
+        {missingRequired.length > 0 ? (
+          <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <span>
+              No {`{{unsubscribe_url}}`} in this document, so recipients get no way to leave the list. Add it before
+              sending.
+            </span>
+          </p>
+        ) : null}
       </div>
     </div>
   )
@@ -871,8 +419,8 @@ function CampaignAttachments({
   attachments,
   setAttachments,
 }: {
-  attachments: EditorBlock[]
-  setAttachments: (attachments: EditorBlock[]) => void
+  attachments: StoredAttachment[]
+  setAttachments: (attachments: StoredAttachment[]) => void
 }) {
   async function addFile(file: File) {
     if (attachments.length >= MAX_CAMPAIGN_ATTACHMENTS) {
@@ -887,20 +435,34 @@ function CampaignAttachments({
       toast.error(`Attachments must be ${formatFileSize(ATTACHMENT_MAX_BYTES)} or smaller`)
       return
     }
+    // Providers refuse to carry executables and scripts, and reject the whole message when one
+    // is attached. Catching it here is cheaper than losing the campaign at send time.
+    if (isBlockedAttachment(file.name)) {
+      toast.error("Email providers block that file type. Host the file and link to it instead.")
+      return
+    }
+    const addedBytes = attachments.reduce((total, item) => {
+      const parsed = parseDataUrl(item.dataUrl)
+      return total + (parsed ? parsed.base64.length : 0)
+    }, 0)
+    // The base64 text is what travels, so estimate it at 4/3 of the raw bytes.
+    const estimated = Math.ceil((file.size * 4) / 3)
+    if (addedBytes + estimated > ATTACHMENT_TOTAL_MAX_BASE64_BYTES) {
+      toast.error(
+        `Attachments would total about ${formatFileSize(addedBytes + estimated)}; the limit is ${formatFileSize(ATTACHMENT_TOTAL_MAX_BASE64_BYTES)}.`,
+      )
+      return
+    }
     try {
-      const content = await readFileAsDataUrl(file)
+      const dataUrl = await readFileAsDataUrl(file)
       setAttachments([
         ...attachments,
-        {
-          id: generateId(),
-          type: "attachment",
-          content,
-          props: {
-            filename: file.name,
-            mimeType: file.type || "application/octet-stream",
-            size: String(file.size),
-          },
-        },
+        createStoredAttachment({
+          filename: file.name,
+          mimeType: file.type || "application/octet-stream",
+          size: file.size,
+          dataUrl,
+        }),
       ])
     } catch {
       toast.error("Could not read that file")
@@ -917,14 +479,19 @@ function CampaignAttachments({
         icon={Paperclip}
         onFile={(file) => void addFile(file)}
       />
+      {attachments.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          None · up to {MAX_CAMPAIGN_ATTACHMENTS} files, {formatFileSize(ATTACHMENT_MAX_BYTES)} each
+        </p>
+      ) : null}
       {attachments.map((item) => (
         <span
           key={item.id}
           className="inline-flex max-w-[14rem] items-center gap-1 rounded-full border bg-muted/40 py-0.5 pl-2 pr-0.5 text-xs"
-          title={item.props.filename || "Untitled file"}
+          title={item.filename || "Untitled file"}
         >
           <Paperclip className="size-3 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 truncate">{item.props.filename || "Untitled file"}</span>
+          <span className="min-w-0 truncate">{item.filename || "Untitled file"}</span>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -932,13 +499,13 @@ function CampaignAttachments({
                 variant="ghost"
                 size="icon"
                 className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
-                aria-label={`Remove ${item.props.filename || "attachment"}`}
+                aria-label={`Remove ${item.filename || "attachment"}`}
                 onClick={() => setAttachments(attachments.filter((current) => current.id !== item.id))}
               >
                 <X className="size-3" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Remove {item.props.filename || "attachment"}</TooltipContent>
+            <TooltipContent>Remove {item.filename || "attachment"}</TooltipContent>
           </Tooltip>
         </span>
       ))}
@@ -949,13 +516,14 @@ function CampaignAttachments({
 export function CampaignCompose({ campaignId }: { campaignId: number | null }) {
   const router = useRouter()
   const loadComposeData = useCallback(async () => {
-    const [senders, lists, newsletter, templates] = await Promise.all([
+    const [senders, lists, newsletter, templates, configs] = await Promise.all([
       db.senders.toArray(),
       db.emailLists.toArray(),
       campaignId != null ? db.newsletters.get(campaignId) : Promise.resolve(undefined),
       campaignId == null ? db.templates.orderBy("createdAt").reverse().toArray() : Promise.resolve([]),
+      db.smtpConfigs.toArray(),
     ])
-    return { senders, lists, newsletter: newsletter ?? null, templates }
+    return { senders, lists, newsletter: newsletter ?? null, templates, configs }
   }, [campaignId])
 
   const { data, error, loading } = useDbQuery(loadComposeData, {
@@ -963,6 +531,7 @@ export function CampaignCompose({ campaignId }: { campaignId: number | null }) {
     lists: [] as EmailList[],
     newsletter: null as Newsletter | null,
     templates: [] as Template[],
+    configs: [] as SmtpConfig[],
   })
 
   useEffect(() => {
@@ -988,6 +557,7 @@ export function CampaignCompose({ campaignId }: { campaignId: number | null }) {
       senders={data.senders}
       lists={data.lists}
       templates={data.templates}
+      configs={data.configs}
     />
   )
 }
@@ -1003,21 +573,25 @@ function CampaignComposeForm({
   senders,
   lists,
   templates: initialTemplates,
+  configs,
 }: {
   campaignId: number | null
   newsletter: Newsletter | null
   senders: Sender[]
   lists: EmailList[]
   templates: Template[]
+  configs: SmtpConfig[]
 }) {
   const router = useRouter()
   const { sending, startSend, abortSend, activeNewsletterId } = useSending()
-  const initialBlocks = blocksFromNewsletter(newsletter)
+  const initialTemplateMode: TemplateMode = newsletter?.templateMode ?? "document"
+  const initialContent = contentFromNewsletter(newsletter)
   const initialName = newsletter?.name ?? ""
   const initialSubject = newsletter?.subject ?? ""
   const initialPreheader = newsletter?.preheader ?? ""
   const initialSenderId = newsletter?.senderId ?? senders[0]?.id ?? null
   const initialListIds = newsletter?.listIds ?? []
+  const initialSegmentId = newsletter?.segmentId ?? null
   const initialUtmEnabled = newsletter?.utmEnabled ?? false
   const initialDraft: CampaignDraftFields = {
     name: initialName,
@@ -1025,22 +599,38 @@ function CampaignComposeForm({
     preheader: initialPreheader,
     senderId: initialSenderId,
     listIds: initialListIds,
+    segmentId: initialSegmentId,
+    templateMode: initialTemplateMode,
     utmEnabled: initialUtmEnabled,
-    htmlContent: JSON.stringify(initialBlocks),
+    // The baseline must match what `currentDraft` will produce, or opening a campaign would look
+    // dirty and autosave over itself on mount.
+    contentJson: serializeStoredContent(initialContent),
   }
   const initialBaseline = campaignDraftSnapshot(initialDraft)
 
   const [editing, setEditing] = useState<Newsletter | null>(newsletter)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [testSendOpen, setTestSendOpen] = useState(false)
+  const [testSendAddress, setTestSendAddress] = useState("")
+  const [testSendSending, setTestSendSending] = useState(false)
   const [name, setName] = useState(initialName)
   const [subject, setSubject] = useState(initialSubject)
   const [preheader, setPreheader] = useState(initialPreheader)
   const [senderId, setSenderId] = useState<number | null>(initialSenderId)
   const [selectedListIds, setSelectedListIds] = useState<number[]>(initialListIds)
+  const [segmentId, setSegmentId] = useState<number | null>(initialSegmentId)
+  const [segmentName, setSegmentName] = useState<string | null>(null)
+  const [segmentProblem, setSegmentProblem] = useState<string | null>(null)
+  const [segmentsOpen, setSegmentsOpen] = useState(false)
+  const [templateMode, setTemplateMode] = useState<TemplateMode>(initialTemplateMode ?? "document")
+  // In `html` mode `content` is not the message: the document in `templateHtml` is.
+  const [templateHtml, setTemplateHtml] = useState(
+    initialTemplateMode === "html" && newsletter ? newsletter.htmlContent : DEFAULT_HTML_TEMPLATE,
+  )
   const [utmEnabled, setUtmEnabled] = useState(initialUtmEnabled)
   const [templates, setTemplates] = useState<Template[]>(initialTemplates)
   const [templateDialogOpen, setTemplateDialogOpen] = useState(false)
-  const [blocks, setBlocks] = useState<EditorBlock[]>(initialBlocks)
+  const [content, setContent] = useState<StoredContent>(initialContent)
   const [previewHtml, setPreviewHtml] = useState("")
   const [previewSubject, setPreviewSubject] = useState("")
   const [previewPreheader, setPreviewPreheader] = useState("")
@@ -1051,6 +641,7 @@ function CampaignComposeForm({
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false)
   const [sendConfirmOpen, setSendConfirmOpen] = useState(false)
   const [sendConfirmFlags, setSendConfirmFlags] = useState<SendConfirmFlags | null>(null)
+  const [frequencyCap, setFrequencyCap] = useState<FrequencyCapSummary | null>(null)
   const [listCounts, setListCounts] = useState<Record<number, number>>({})
   const [recipientCount, setRecipientCount] = useState(0)
   const previewRef = useRef<HTMLIFrameElement>(null)
@@ -1089,7 +680,7 @@ function CampaignComposeForm({
         const count = await db.contacts
           .where("listId")
           .equals(list.id)
-          .filter((contact) => !contact.unsubscribed)
+          .filter((contact) => isSendableContact(contact))
           .count()
         return [list.id, count] as const
       }),
@@ -1101,16 +692,46 @@ function CampaignComposeForm({
     }
   }, [lists])
 
+  // The To count must be the audience the send will actually use, segment included, or the
+  // number in the chip would disagree with the number of emails that leave.
+  const audienceCampaignId = editingIdRef.current ?? campaignId
   useEffect(() => {
-    if (selectedListIds.length === 0) return
     let cancelled = false
-    void resolveCampaignRecipients(selectedListIds).then((contacts) => {
-      if (!cancelled) setRecipientCount(contacts.length)
+    const run = editing?.run ?? 0
+    void (selectedListIds.length === 0
+      ? Promise.resolve(0)
+      : resolveCampaignRecipients(selectedListIds, {
+          segmentId,
+          newsletterId: audienceCampaignId,
+          run,
+        }).then((contacts) => contacts.length)
+    ).then((count) => {
+      if (!cancelled) setRecipientCount(count)
     })
     return () => {
       cancelled = true
     }
-  }, [selectedListIds])
+  }, [selectedListIds, segmentId, audienceCampaignId, editing?.run])
+
+  useEffect(() => {
+    if (segmentId == null) return
+    let cancelled = false
+    void db.segments.get(segmentId).then((row) => {
+      if (cancelled) return
+      setSegmentName(row?.name ?? null)
+      // A segment saved before this check existed can still hold an unfinished condition; the
+      // composer reports it so the operator sees a blocked send instead of a quiet full list.
+      setSegmentProblem(row ? segmentDefinitionProblem(parseSegmentRow(row)) : null)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [segmentId])
+
+  // Derived rather than cleared in an effect: with no segment attached there is nothing to name
+  // and nothing that could block the send, whatever the last loaded segment said.
+  const activeSegmentName = segmentId == null ? null : (segmentName ?? "Segment")
+  const activeSegmentProblem = segmentId == null ? null : segmentProblem
 
   const visibleRecipientCount = selectedListIds.length === 0 ? 0 : recipientCount
 
@@ -1124,18 +745,29 @@ function CampaignComposeForm({
     return [...base, ...Array.from(custom)]
   })()
 
-  function currentDraft(nextBlocks = blocks): CampaignDraftFields {
+  /**
+   * The active authored payload. In `document` mode it is the serialized envelope; in `html`
+   * mode it is the pasted document. One string either way, so the dirty check cannot miss a
+   * change just because the mode decides which store the content goes to.
+   */
+  const draftContent = useCallback(
+    (nextContent: StoredContent) => (templateMode === "html" ? templateHtml : serializeStoredContent(nextContent)),
+    [templateMode, templateHtml],
+  )
+
+  function currentDraft(nextContent: StoredContent = content): CampaignDraftFields {
     return {
       name: subject.trim() || name.trim(),
       subject,
       preheader,
       senderId,
       listIds: selectedListIds,
+      segmentId,
+      templateMode,
       utmEnabled,
-      htmlContent: JSON.stringify(nextBlocks),
+      contentJson: draftContent(nextContent),
     }
   }
-
   async function persistDraft(options?: { silent?: boolean }): Promise<boolean> {
     const previous = persistLockRef.current
     let release = () => {}
@@ -1151,8 +783,10 @@ function CampaignComposeForm({
         preheader: draftRef.current.preheader,
         senderId: draftRef.current.senderId,
         listIds: draftRef.current.listIds,
+        segmentId: draftRef.current.segmentId ?? null,
+        templateMode: draftRef.current.templateMode ?? "document",
         utmEnabled: draftRef.current.utmEnabled,
-        htmlContent: draftRef.current.htmlContent,
+        contentJson: draftRef.current.contentJson,
       }
       if (!canPersistCampaignDraft(draft)) {
         if (!options?.silent) pointAtMissingCampaignField()
@@ -1168,6 +802,10 @@ function CampaignComposeForm({
       const id = await saveCampaignDraft({
         id: editingIdRef.current ?? undefined,
         ...draft,
+        // The two stores never hold the same thing: in `html` mode `contentJson` is the mode's
+        // dirty-check string, not an envelope, so it is not written.
+        contentJson: draft.templateMode === "html" ? "" : draft.contentJson,
+        htmlContent: templateHtml,
       })
       editingIdRef.current = id
       if (wasNew) {
@@ -1176,11 +814,15 @@ function CampaignComposeForm({
           name: draft.name,
           subject: draft.subject,
           preheader: draft.preheader,
-          htmlContent: draft.htmlContent,
+          htmlContent: draft.templateMode === "html" ? templateHtml : "",
+          contentJson: draft.templateMode === "html" ? "" : draft.contentJson,
           senderId: draft.senderId,
           listIds: draft.listIds,
+          segmentId: draft.segmentId ?? null,
+          templateMode: draft.templateMode ?? "document",
           utmEnabled: draft.utmEnabled,
           status: "draft",
+          run: 0,
           sentAt: null,
           createdAt: new Date(),
         })
@@ -1247,8 +889,10 @@ function CampaignComposeForm({
       preheader,
       senderId,
       listIds: selectedListIds,
+      segmentId,
+      templateMode,
       utmEnabled,
-      htmlContent: JSON.stringify(blocks),
+      contentJson: draftContent(content),
     }
     if (!isCampaignDraftDirty(draft, baseline)) return
     if (!canPersistCampaignDraft(draft)) return
@@ -1256,7 +900,7 @@ function CampaignComposeForm({
       void persistDraftRef.current({ silent: true })
     }, 700)
     return () => window.clearTimeout(timer)
-  }, [readOnly, name, subject, preheader, senderId, selectedListIds, utmEnabled, blocks, baseline])
+  }, [readOnly, name, subject, preheader, senderId, selectedListIds, segmentId, templateMode, templateHtml, utmEnabled, content, baseline, draftContent])
 
   useEffect(() => {
     return () => {
@@ -1268,9 +912,12 @@ function CampaignComposeForm({
         name: draft.name,
         subject: draft.subject,
         preheader: draft.preheader,
-        htmlContent: draft.htmlContent,
+        contentJson: draft.templateMode === "html" ? "" : draft.contentJson,
+        htmlContent: draft.templateMode === "html" ? draft.contentJson : "",
         senderId: draft.senderId,
         listIds: draft.listIds,
+        segmentId: draft.segmentId ?? null,
+        templateMode: draft.templateMode ?? "document",
         utmEnabled: draft.utmEnabled,
       })
     }
@@ -1286,7 +933,7 @@ function CampaignComposeForm({
     }
     window.addEventListener("beforeunload", onBeforeUnload)
     return () => window.removeEventListener("beforeunload", onBeforeUnload)
-  }, [readOnly, name, subject, preheader, senderId, selectedListIds, utmEnabled, blocks])
+  }, [readOnly, name, subject, preheader, senderId, selectedListIds, segmentId, templateMode, templateHtml, utmEnabled, content])
 
   async function handleReviewAndSend() {
     const ok = await persistDraft()
@@ -1303,6 +950,7 @@ function CampaignComposeForm({
       recipientCount: visibleRecipientCount,
       listCount: selectedListIds.length,
       subjectLong: subject.length > 78,
+      segmentReady: activeSegmentProblem == null,
     }
 
     if (!isSendReady(flags)) {
@@ -1313,23 +961,117 @@ function CampaignComposeForm({
         toast.error("Choose a sender")
       } else if (!flags.smtpReady) {
         toast.error("Connect a server for this sender")
+      } else if (!flags.segmentReady) {
+        toast.error(activeSegmentProblem ?? "The attached segment is incomplete")
       } else if (!flags.listsReady || !flags.hasRecipients) {
         toast.error("Choose lists with contacts")
       }
       setSendConfirmFlags(flags)
+      setFrequencyCap(null)
       setSendConfirmOpen(true)
       return
     }
 
+    // Providers reject oversized or unsupported attachments, and they do it per recipient.
+    // Blocking here keeps a campaign from being half delivered before anyone notices. In `html`
+    // mode the rendered document is the operator's and nothing travels with it.
+    const budgetHtml = buildCampaignPreviewHtml(previewInput(undefined))
+    const budgetContent = templateMode === "html" ? storedContentFrom({ type: "doc", content: [] }) : content
+    const problems = attachmentProblems(measureAttachmentBudget(budgetContent, budgetHtml))
+    if (problems.length > 0) {
+      toast.error(problems.map((problem) => problem.message).join(" "))
+      return
+    }
+    // An HTML template without the unsubscribe placeholder would mail people who then cannot
+    // leave, so it is refused here instead of being discovered by a complaint.
+    if (templateMode === "html" && missingTemplatePlaceholders(templateHtml).includes("unsubscribe_url")) {
+      toast.error("Add {{unsubscribe_url}} to the template before sending")
+      return
+    }
+    // A merge token split across two nodes can never be substituted, so the operator hears
+    // about it before the audience does. It stays a warning: `{{` may be intentional prose.
+    const splitTokens = templateMode === "document" ? campaignDocumentWarnings(content.document) : []
+    if (splitTokens.length > 0) {
+      toast.warning(splitTokens[0], { duration: 8000 })
+    }
+
     setSendConfirmFlags(flags)
+    setFrequencyCap(null)
     setSendConfirmOpen(true)
+    // The frequency cap is computed from the audience the send will actually use, so the warning
+    // names the same people the send loop will walk.
+    if (selectedListIds.length > 0) {
+      void (async () => {
+        const [contacts, delivered] = await Promise.all([
+          resolveCampaignRecipients(selectedListIds, {
+            segmentId,
+            newsletterId: editingIdRef.current,
+            run: editing?.run ?? 0,
+          }),
+          loadDeliveredSendLogs(),
+        ])
+        setFrequencyCap(
+          summarizeFrequencyCap(
+            delivered,
+            contacts.map((contact) => contact.email),
+          ),
+        )
+      })()
+    }
   }
 
-  function handleConfirmSend() {
+  function handleConfirmSend(options: { holdBackFrequent: boolean }) {
     const id = editingIdRef.current
     if (id == null) return
     setSendConfirmOpen(false)
-    void startSend(id)
+    void startSend(id, { holdBackFrequent: options.holdBackFrequent })
+  }
+
+  async function handleSendTest() {
+    const to = normalizeEmail(testSendAddress)
+    if (!isValidEmail(to)) {
+      toast.error("Enter a valid email address for the test")
+      return
+    }
+    const sender = senders.find((item) => item.id === senderId)
+    const config = sender?.smtpConfigId ? configs.find((item) => item.id === sender.smtpConfigId) : null
+    if (!sender || !config) {
+      toast.error("Choose a sender with a delivery connection first")
+      return
+    }
+
+    setTestSendSending(true)
+    try {
+      const token = await ensureResendAccessToken()
+      const result = await sendTestEmail({
+        config,
+        token: token ?? config.password.trim(),
+        from: { name: sender.name, email: sender.email },
+        replyTo: sender.replyTo || sender.email,
+        to,
+        subject: subject.trim() || "Test",
+        content,
+        templateMode,
+        templateHtml,
+        signature: sender.signature,
+        unsubscribeEmail: sender.unsubscribeEmail || sender.email,
+        preheader,
+        postalAddress: sender.postalAddress ?? "",
+        utmEnabled,
+        campaignName: name,
+        contact: { email: to, firstName: "Test", lastName: "Recipient", customData: {} },
+      })
+      if (result.ok) {
+        toast.success(`Test sent to ${to}`)
+        setTestSendOpen(false)
+      } else {
+        toast.error(`Test failed: ${result.message}`)
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not send the test")
+    } finally {
+      setTestSendSending(false)
+    }
   }
 
   function resolveLeave(shouldLeave: boolean) {
@@ -1341,7 +1083,7 @@ function CampaignComposeForm({
   function previewInput(contact: Contact | undefined) {
     const sender = senders.find((s) => s.id === senderId)
     return {
-      blocks,
+      content: templateMode === "html" ? storedContentFrom({ type: "doc", content: [] }) : content,
       signature: sender?.signature || "",
       unsubscribeEmail: sender?.unsubscribeEmail || sender?.email || "unsubscribe@example.com",
       contact,
@@ -1349,23 +1091,24 @@ function CampaignComposeForm({
       postalAddress: sender?.postalAddress ?? "",
       utmEnabled,
       campaignName: name,
+      templateMode,
+      templateHtml,
     }
   }
 
-  function blocksFromTemplate(template: Template): EditorBlock[] {
-    try {
-      const parsed = JSON.parse(template.htmlContent) as EditorBlock[]
-      if (!Array.isArray(parsed) || parsed.length === 0) return [createBlock("text")]
-      return normalizeBlocks(blocksForTemplate(parsed))
-    } catch {
-      return [createBlock("text")]
-    }
+  function documentFromTemplate(template: Template): EmailDocument {
+    const parsed = parseStoredContent(template.contentJson)
+    if (!parsed) return withTypingSurface({ type: "doc", content: [] })
+    return withTypingSurface(parsed.document)
   }
 
   function applyTemplate(template: Template) {
     setSubject(template.subject)
     setPreheader(template.preheader ?? "")
-    setBlocks(blocksFromTemplate(template))
+    setContent(storedContentFrom(documentFromTemplate(template)))
+    // A template carries a document, so applying one must leave HTML mode or the document would
+    // be saved but never rendered.
+    setTemplateMode("document")
     setName((current) => (current.trim() ? current : template.name))
     setTemplateDialogOpen(false)
     toast.success(`Started from "${template.name}"`)
@@ -1377,11 +1120,13 @@ function CampaignComposeForm({
       pointAtMissingCampaignField()
       return
     }
+    // A template carries layout, not files: the attachment list is emptied by the constructor.
     const template = {
       name: templateName,
       subject: subject.trim(),
       preheader,
-      htmlContent: JSON.stringify(blocksForTemplate(blocks)),
+      htmlContent: "",
+      contentJson: serializeStoredContent(templateContentFrom(content.document)),
       createdAt: new Date(),
     }
     const id = await db.templates.add(template)
@@ -1396,7 +1141,15 @@ function CampaignComposeForm({
   }
 
   async function showPreview() {
-    const contacts = selectedListIds.length > 0 ? await resolveCampaignRecipients(selectedListIds) : []
+    // Preview as someone the send will actually reach, segment included.
+    const contacts =
+      selectedListIds.length > 0
+        ? await resolveCampaignRecipients(selectedListIds, {
+            segmentId,
+            newsletterId: editing?.id ?? campaignId,
+            run: editing?.run ?? 0,
+          })
+        : []
     const selected = contacts.find((contact) => contact.email === previewContactEmail) ?? contacts[0]
     setPreviewContacts(contacts)
     setPreviewContactEmail(selected?.email ?? "")
@@ -1418,8 +1171,7 @@ function CampaignComposeForm({
     setSelectedListIds((prev) => (prev.includes(listId) ? prev.filter((id) => id !== listId) : [...prev, listId]))
   }
 
-  const { content: contentBlocks, attachments: attachmentBlocks } = splitCampaignBlocks(blocks)
-  const previewAttachments = listCampaignAttachments(blocks)
+  const previewAttachments = listDocumentAttachments(content)
 
   const previewDialog = (
     <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
@@ -1484,14 +1236,55 @@ function CampaignComposeForm({
     </Dialog>
   )
 
+  const testSendDialog = (
+    <Dialog open={testSendOpen} onOpenChange={setTestSendOpen}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Send a test</DialogTitle>
+        </DialogHeader>
+        <div className="grid gap-3 py-2">
+          <p className="text-sm text-muted-foreground">
+            One copy goes to this address with the subject prefixed [TEST]. It is not recorded as a delivery.
+          </p>
+          <div className="grid gap-1.5">
+            <Label htmlFor="nl-test-address">Send to</Label>
+            <Input
+              id="nl-test-address"
+              type="email"
+              value={testSendAddress}
+              onChange={(event) => setTestSendAddress(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && testSendAddress.trim() && !testSendSending) {
+                  event.preventDefault()
+                  void handleSendTest()
+                }
+              }}
+              placeholder="you@example.com"
+              autoComplete="off"
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setTestSendOpen(false)} disabled={testSendSending}>
+            Cancel
+          </Button>
+          <Button onClick={() => void handleSendTest()} disabled={testSendSending || !testSendAddress.trim()}>
+            {testSendSending ? "Sending…" : "Send test"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+
   async function resetCampaignToDraft() {
     const id = editing?.id ?? campaignId
     if (id == null) return
     try {
-      await db.sendLogs.where("newsletterId").equals(id).delete()
-      await db.newsletters.update(id, { status: "draft", sentAt: null })
-      setEditing((current) => (current ? { ...current, status: "draft", sentAt: null } : current))
-      toast.success("Moved back to drafts")
+      // Start a new run instead of deleting the delivery log: the previous run's history is
+      // the audit trail, and run selection keeps resume/retry scoped to the current send.
+      const nextRun = await startNewCampaignRun(id)
+      setEditing((current) => (current ? { ...current, status: "draft", sentAt: null, run: nextRun } : current))
+      toast.success("Moved back to drafts. The previous delivery log is kept.")
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not reset this campaign")
     }
@@ -1502,25 +1295,10 @@ function CampaignComposeForm({
     saveStatus === "saving" ? "Saving…" : isDirty ? "Unsaved changes" : saveStatus === "saved" ? "Saved" : null
 
   return (
-    <Page className="w-full">
-      {readOnly && (
-        <div className="inline-hint justify-between gap-3 text-foreground">
-          <p className="text-sm text-muted-foreground">
-            {editing?.status === "sending"
-              ? "Sending is in progress. This message stays read-only until it finishes or you stop it."
-              : "This message was already sent. Move it back to drafts to edit it."}
-          </p>
-          {editing?.status !== "sending" && (
-            <Button type="button" size="sm" variant="outline" onClick={() => void resetCampaignToDraft()}>
-              Edit again
-            </Button>
-          )}
-        </div>
-      )}
-
-      <div className="compact-card overflow-hidden">
-        <div className={cn(readOnly && "pointer-events-none opacity-80")}>
-          <div className="mail-field sm:items-center">
+    <Page className="flex min-h-0 w-full flex-1 flex-col">
+      <div className="compact-card flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className={cn("flex min-h-0 flex-1 flex-col", readOnly && "pointer-events-none opacity-80")}>
+          <div className="mail-field shrink-0 sm:items-center">
             <span className="mail-field-label inline-flex items-center gap-2 pt-0">
               To
               {selectedListIds.length > 0 && (
@@ -1541,9 +1319,18 @@ function CampaignComposeForm({
               selectedListIds={selectedListIds}
               onToggle={toggleListSelection}
               listCounts={listCounts}
+              segmentName={activeSegmentName}
+              segmentCount={segmentId == null ? null : visibleRecipientCount}
+              onOpenSegments={() => setSegmentsOpen(true)}
             />
           </div>
-          <div className="mail-field sm:items-center">
+          {activeSegmentProblem ? (
+            <p className="flex items-start gap-1.5 px-1 text-xs text-destructive">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <span>{activeSegmentProblem} The send is blocked until it is fixed.</span>
+            </p>
+          ) : null}
+          <div className="mail-field shrink-0 sm:items-center">
             <label htmlFor="nl-from" className="mail-field-label pt-0">
               From
             </label>
@@ -1574,7 +1361,7 @@ function CampaignComposeForm({
               </Select>
             )}
           </div>
-          <div className="mail-field">
+          <div className="mail-field shrink-0">
             <label htmlFor="nl-subject" className="mail-field-label">
               Subject
             </label>
@@ -1587,24 +1374,41 @@ function CampaignComposeForm({
               className="h-8 border-0 px-0 shadow-none focus-visible:ring-0"
             />
           </div>
+          <div className="mail-field shrink-0 sm:items-center">
+            <span className="mail-field-label" id="nl-attachments-label">
+              Attachments
+            </span>
+            <div aria-labelledby="nl-attachments-label">
+              {templateMode === "html" ? (
+                <p className="text-sm text-muted-foreground">
+                  Full HTML templates are sent exactly as written, so files are linked rather than attached.
+                </p>
+              ) : (
+                <CampaignAttachments
+                  attachments={content.attachments}
+                  setAttachments={(attachments) => setContent((prev) => storedContentFrom(prev.document, attachments))}
+                />
+              )}
+            </div>
+          </div>
 
-          <BlockEditor
-            blocks={contentBlocks}
-            setBlocks={(content) =>
-              setBlocks((prev) => mergeCampaignBlocks(content, splitCampaignBlocks(prev).attachments))
-            }
-            mergeFields={mergeFields}
-            footer={
-              <CampaignAttachments
-                attachments={attachmentBlocks}
-                setAttachments={(attachments) =>
-                  setBlocks((prev) => mergeCampaignBlocks(splitCampaignBlocks(prev).content, attachments))
-                }
-              />
-            }
-          />
+          {templateMode === "html" ? (
+            <HtmlTemplateEditor
+              value={templateHtml}
+              onChange={setTemplateHtml}
+              mergeFields={mergeFields}
+            />
+          ) : (
+            <BodyEditor
+              document={content.document}
+              onChange={(document) => setContent((prev) => storedContentFrom(document, prev.attachments))}
+              mergeFields={mergeFields}
+              signature={senders.find((item) => item.id === senderId)?.signature}
+              readOnly={readOnly}
+            />
+          )}
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-t px-6 py-3">
+        <div className="flex shrink-0 items-center gap-2 border-t px-4 py-2">
           {sending && activeNewsletterId === (editing?.id ?? campaignId) ? (
             <Button type="button" variant="outline" onClick={() => abortSend()}>
               Stop send
@@ -1639,16 +1443,26 @@ function CampaignComposeForm({
               Retry failed
             </Button>
           ) : null}
-          {editing?.id != null && editing.status !== "draft" && (
-            <Button type="button" variant="ghost" asChild>
-              <Link href={campaignPhasePath(editing.id, "logs")}>
-                <ScrollText className="size-4" />
-                Delivery
-              </Link>
+          {saveStatusLabel && <span className="truncate text-sm text-muted-foreground">{saveStatusLabel}</span>}
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <Button type="button" variant="ghost" size="sm" onClick={() => void showPreview()}>
+              <Eye className="size-4" />
+              Preview
             </Button>
-          )}
-          {saveStatusLabel && <span className="text-sm text-muted-foreground">{saveStatusLabel}</span>}
-          <div className="ml-auto flex flex-wrap items-center gap-1">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setTestSendOpen(true)}>
+                  <MailCheck className="size-4" />
+                  Send test
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="max-w-64 text-left">
+                Sends one copy to an address you choose. A test is not logged as a delivery.
+              </TooltipContent>
+            </Tooltip>
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-t px-3 py-1">
             <Popover>
               <PopoverTrigger asChild>
                 <Button type="button" variant="ghost" size="sm">
@@ -1668,6 +1482,29 @@ function CampaignComposeForm({
                 }}
               >
                 <div className={cn("space-y-4", readOnly && "pointer-events-none opacity-80")}>
+                  <div className="flex items-start gap-3">
+                    <Switch
+                      id="nl-html-mode"
+                      checked={templateMode === "html"}
+                      onCheckedChange={(on) => {
+                        if (on === (templateMode === "html")) return
+                        if (on) {
+                          // Carry the body into the document so the operator starts from what they
+                          // already wrote — but never overwrite HTML they already pasted.
+                          if (!templateHtml.trim() || templateHtml === DEFAULT_HTML_TEMPLATE) {
+                            setTemplateHtml(templateDocumentFromContent(content))
+                          }
+                          setTemplateMode("html")
+                          return
+                        }
+                        setTemplateMode("document")
+                      }}
+                      className="mt-0.5"
+                    />
+                    <Label htmlFor="nl-html-mode" className="font-normal">
+                      Full HTML document
+                    </Label>
+                  </div>
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-1">
                       <Label htmlFor="nl-preheader" className="text-sm font-normal text-muted-foreground">
@@ -1717,12 +1554,29 @@ function CampaignComposeForm({
                 Copies this content into a template and drops attachments. A template is not a sendable message.
               </TooltipContent>
             </Tooltip>
-            <Button type="button" variant="ghost" size="sm" onClick={() => void showPreview()}>
-              <Eye className="size-4" />
-              Preview
-            </Button>
+            {editing?.id != null && editing.status !== "draft" && (
+              <Button type="button" variant="ghost" size="sm" asChild>
+                <Link href={campaignPhasePath(editing.id, "logs")}>
+                  <ScrollText className="size-4" />
+                  Delivery
+                </Link>
+              </Button>
+            )}
           </div>
-        </div>
+        {readOnly && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t px-6 py-3">
+            <p className="text-sm text-muted-foreground">
+              {editing?.status === "sending"
+                ? "Sending is in progress. This message stays read-only until it finishes or you stop it."
+                : "This message was already sent. Move it back to drafts to edit it."}
+            </p>
+            {editing?.status !== "sending" && (
+              <Button type="button" size="sm" variant="outline" onClick={() => void resetCampaignToDraft()}>
+                Edit again
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {sendConfirmFlags && (
@@ -1730,12 +1584,25 @@ function CampaignComposeForm({
           open={sendConfirmOpen}
           onOpenChange={setSendConfirmOpen}
           flags={sendConfirmFlags}
+          frequencyCap={frequencyCap}
           onConfirm={handleConfirmSend}
           confirming={sending}
         />
       )}
 
       {previewDialog}
+      {testSendDialog}
+
+      <SegmentEditorDialog
+        open={segmentsOpen}
+        onOpenChange={setSegmentsOpen}
+        lists={lists}
+        listIds={selectedListIds}
+        newsletterId={editing?.id ?? campaignId}
+        run={editing?.run ?? 0}
+        selectedId={segmentId}
+        onSelect={setSegmentId}
+      />
 
       <Dialog open={templateDialogOpen} onOpenChange={setTemplateDialogOpen}>
         <DialogContent className="sm:max-w-lg">
@@ -1748,7 +1615,7 @@ function CampaignComposeForm({
                 <LayoutTemplate className="size-5" />
               </div>
               <p className="max-w-sm text-sm text-muted-foreground">
-                No templates yet. Save a campaign as a template to reuse its subject, preheader, and blocks.
+                No templates yet. Save a campaign as a template to reuse its subject, preheader, and layout.
               </p>
             </div>
           ) : (

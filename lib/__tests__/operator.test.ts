@@ -89,6 +89,15 @@ describe("isSendReady", () => {
     expect(isSendReady(ready)).toBe(true)
     expect(isSendReady({ ...ready, hasRecipients: false })).toBe(false)
   })
+
+  it("blocks the send when the attached segment is incomplete", () => {
+    // A segment that cannot be saved half built can still exist from an older version, and
+    // sending through it would widen the audience rather than narrow it.
+    expect(isSendReady({ ...ready, segmentReady: false })).toBe(false)
+    expect(isSendReady({ ...ready, segmentReady: true })).toBe(true)
+    // No segment attached is not a blocker.
+    expect(isSendReady(ready)).toBe(true)
+  })
 })
 
 describe("campaign draft persistence", () => {
@@ -99,7 +108,7 @@ describe("campaign draft persistence", () => {
     senderId: 1,
     listIds: [2, 3],
     utmEnabled: false,
-    htmlContent: "[]",
+    contentJson: "{}",
   }
 
   it("treats matching snapshots as clean and subject as required", () => {
@@ -117,6 +126,17 @@ describe("campaign draft persistence", () => {
     expect(campaignLeaveAction(false, true)).toBe("close")
     expect(campaignLeaveAction(true, true)).toBe("save")
     expect(campaignLeaveAction(true, false)).toBe("confirm")
+  })
+
+  it("treats an audience or composer change as a dirty draft", () => {
+    expect(isCampaignDraftDirty({ ...draft, segmentId: 3 }, campaignDraftSnapshot(draft))).toBe(true)
+    expect(isCampaignDraftDirty({ ...draft, templateMode: "html" }, campaignDraftSnapshot(draft))).toBe(true)
+    expect(
+      isCampaignDraftDirty(
+        { ...draft, segmentId: 3, templateMode: "html" },
+        campaignDraftSnapshot({ ...draft, segmentId: 3, templateMode: "html" }),
+      ),
+    ).toBe(false)
   })
 })
 

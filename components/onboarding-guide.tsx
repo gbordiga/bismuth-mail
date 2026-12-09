@@ -78,7 +78,7 @@ export function OnboardingGuide({ onNavigate }: { onNavigate?: () => void }) {
     label: string
     icon: LucideIcon
   }> = [
-    { key: "smtp", done: progress.smtp, href: "/smtp", label: "Add an SMTP server", icon: Server },
+    { key: "smtp", done: progress.smtp, href: "/smtp", label: "Connect delivery", icon: Server },
     { key: "sender", done: progress.sender, href: "/senders", label: "Create a sender profile", icon: Mail },
     { key: "list", done: progress.list, href: "/lists", label: "Add a list with contacts", icon: Users },
     { key: "campaign", done: progress.campaign, href: "/campaigns/new", label: "Write a message", icon: PenLine },

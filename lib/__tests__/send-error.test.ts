@@ -12,6 +12,7 @@ import {
 function failedLog(overrides: Partial<SendLog> = {}): SendLog {
   return {
     newsletterId: 1,
+    run: 0,
     contactEmail: "ada@example.com",
     contactName: "Ada Lovelace",
     status: "failed",

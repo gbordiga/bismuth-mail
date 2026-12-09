@@ -15,12 +15,14 @@ export function CampaignWorkspace({
   backHref,
   backLabel = "Mail",
   title,
+  fill = false,
 }: {
   campaignId: number | null
   children: ReactNode
   backHref?: string
   backLabel?: string
   title?: ReactNode
+  fill?: boolean
 }) {
   return (
     <CampaignLeaveProvider>
@@ -29,6 +31,7 @@ export function CampaignWorkspace({
         backHref={backHref}
         backLabel={backLabel}
         title={title}
+        fill={fill}
       >
         {children}
       </CampaignWorkspaceChrome>
@@ -42,12 +45,14 @@ function CampaignWorkspaceChrome({
   backHref,
   backLabel,
   title,
+  fill,
 }: {
   campaignId: number | null
   children: ReactNode
   backHref?: string
   backLabel: string
   title?: ReactNode
+  fill: boolean
 }) {
   const router = useRouter()
   const { hasLeaveGuard, tryLeave } = useCampaignLeave()
@@ -71,7 +76,7 @@ function CampaignWorkspaceChrome({
   }
 
   return (
-    <Page className="w-full">
+    <Page className={fill ? "h-full min-h-0 w-full overflow-hidden" : "w-full"}>
       <PageHeader
         title={title}
         meta={

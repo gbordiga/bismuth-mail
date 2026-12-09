@@ -80,3 +80,52 @@ export function classifySmtpError(error: unknown): {
 
   return { status: 500, code: "SMTP_SEND_ERROR", message, retryable: false }
 }
+
+export type DeliveryFailureKind = "permanent" | "transient" | "unknown"
+
+export interface DeliveryFailure {
+  kind: DeliveryFailureKind
+  /** The SMTP reply code, when the server gave one. */
+  smtpCode: number | null
+  reason: string
+}
+
+/** Reply codes, read from whichever field nodemailer populated. */
+export function readSmtpReplyCode(error: unknown): number | null {
+  if (!error || typeof error !== "object") return null
+  const record = error as Record<string, unknown>
+  for (const key of ["responseCode", "statusCode", "code"]) {
+    const value = record[key]
+    if (typeof value === "number" && Number.isInteger(value)) return value
+    if (typeof value === "string" && /^\d{3}$/.test(value)) return Number(value)
+  }
+  return null
+}
+
+/**
+ * Decides whether a failed delivery is worth retrying. A 5xx reply is the server refusing
+ * this recipient for good, so retrying it wastes connections and hides an address that
+ * should be suppressed. `EENVELOPE` is not a verdict by itself — nodemailer uses it for
+ * both a 550 rejection and a transient 4xx — so the reply code decides.
+ */
+export function classifyDeliveryFailure(error: unknown): DeliveryFailure {
+  const reason = trimErrorMessage(error, "Unknown error", 400)
+  const smtpCode = readSmtpReplyCode(error)
+  const envelopeCode =
+    error && typeof error === "object" ? String((error as Record<string, unknown>).code ?? "") : ""
+  const replyFromMessage = /^(\d{3})\b/.exec(reason)
+  const effectiveCode = smtpCode ?? (replyFromMessage ? Number(replyFromMessage[1]) : null)
+
+  if (effectiveCode != null) {
+    if (effectiveCode >= 500) return { kind: "permanent", smtpCode: effectiveCode, reason }
+    if (effectiveCode >= 400) return { kind: "transient", smtpCode: effectiveCode, reason }
+  }
+
+  if (/econnrefused|econnreset|etimedout|epipe|timeout|socket|greeting/i.test(reason)) {
+    return { kind: "transient", smtpCode: null, reason }
+  }
+  // A bare EENVELOPE with no reply code and no network symptom cannot be classified.
+  if (envelopeCode === "EENVELOPE") return { kind: "unknown", smtpCode: null, reason }
+
+  return { kind: "unknown", smtpCode: null, reason }
+}

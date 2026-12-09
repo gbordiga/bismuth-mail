@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { Link, usePathname } from "@/components/router-compat"
 import { cn } from "@/lib/utils"
-import { Users, Mail, Menu, X, Settings, Loader2, LifeBuoy, RefreshCw } from "lucide-react"
+import { Users, Mail, Menu, X, Settings, Loader2, LifeBuoy, RefreshCw, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -19,11 +19,10 @@ import { FolderBackupAutosave } from "@/components/folder-backup-autosave"
 import { BismuthMark } from "@/components/bismuth-mark"
 import { WindowTitleBar } from "@/components/window-titlebar"
 import { OnboardingGuide, reopenOnboarding } from "@/components/onboarding-guide"
-import { SidebarBackupButton } from "@/components/sidebar-backup-button"
-
 const navItems = [
   { id: "campaigns", label: "Mail", href: "/campaigns", icon: Mail },
   { id: "lists", label: "Lists", href: "/lists", icon: Users },
+  { id: "deliverability", label: "Deliverability", href: "/deliverability", icon: ShieldCheck },
   { id: "settings", label: "Settings", href: "/smtp", icon: Settings },
 ] as const
 
@@ -44,6 +43,7 @@ interface AppShellProps {
 export function AppShell({ children }: AppShellProps) {
   const pathname = usePathname()
   const activeSection = getActiveSection(pathname)
+  const composing = pathname === "/campaigns/new" || /^\/campaigns\/[^/]+\/compose$/.test(pathname)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [changelogOpen, setChangelogOpen] = useState(false)
   const { sending, phase, sendProgress, activeNewsletterId } = useSending()
@@ -132,7 +132,7 @@ export function AppShell({ children }: AppShellProps) {
                 <Loader2 className="size-3 animate-spin text-primary" />
                 <span className="font-medium text-foreground">
                   {phase === "preparing" && "Preparing..."}
-                  {phase === "checking-smtp" && "Checking SMTP..."}
+                  {phase === "checking-delivery" && "Checking the connection..."}
                   {phase === "sending" && "Sending..."}
                   {phase === "finishing" && "Finishing..."}
                 </span>
@@ -149,9 +149,9 @@ export function AppShell({ children }: AppShellProps) {
                   </div>
                 </>
               )}
-              {phase === "checking-smtp" && (
+              {phase === "checking-delivery" && (
                 <div className="text-[11px] text-muted-foreground">
-                  Verifying SMTP connection...
+                  Verifying the connection...
                 </div>
               )}
             </Link>
@@ -159,8 +159,7 @@ export function AppShell({ children }: AppShellProps) {
         </nav>
         <OnboardingGuide onNavigate={() => setMobileOpen(false)} />
         <div className="mt-auto border-t border-sidebar-border">
-          <SidebarBackupButton />
-          <div className="flex items-center gap-0.5 border-t border-sidebar-border px-2 py-1.5">
+          <div className="flex items-center gap-0.5 px-2 py-1.5">
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -230,8 +229,15 @@ export function AppShell({ children }: AppShellProps) {
             {navItems.find((n) => n.id === activeSection)?.label}
           </h1>
         </header>
-        <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-6 lg:px-8 lg:py-8">
-          <div className="mx-auto w-full max-w-4xl">{children}</div>
+        <main
+          className={cn(
+            "min-h-0 flex-1 px-4 lg:px-8",
+            composing
+              ? "flex flex-col overflow-hidden py-4 lg:py-5"
+              : "overflow-x-hidden overflow-y-auto py-6 lg:py-8",
+          )}
+        >
+          <div className={cn("mx-auto w-full max-w-4xl", composing && "flex min-h-0 flex-1 flex-col")}>{children}</div>
         </main>
       </div>
       </div>

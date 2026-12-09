@@ -1,4 +1,57 @@
 versions:
+  - version: 0.10.0
+    date: 2026-12-09
+    changes:
+      - type: added
+        items:
+          - Contacts carry Mailchimp's five states (subscribed, pending, unsubscribed, cleaned, archived) plus an optional consent record naming where the address came from and when
+          - A permanent SMTP rejection now marks the contact cleaned as well as suppressing the address. Resend has no bounce webhook, so it only suppresses
+          - Dynamic segments: a saved, editable filter over status, tags, list, subscribe date, custom fields and whether this campaign already reached someone
+          - A campaign can narrow its lists with one segment; the To field shows the segment and a live recipient count that matches what the send will actually use
+          - Full HTML templates: paste a client or exported document and Bismuth sends it as written, substituting unsubscribe link, preheader, postal address and campaign name
+          - Mailchimp CSV import that reads its export headers, mapping Status, Tags and Timestamp of Opt-in onto the contact
+          - Deliverability screen with failure rate per recipient domain (after five attempts), addresses that keep failing, and recent suppressions. Opens and clicks are not tracked
+          - A contact's delivery timeline, opened from a Lists row, showing every send that address received across campaigns and runs
+      - type: changed
+        items:
+          - IndexedDB schema moved to v12: contacts gain a status and consent, campaigns gain a segment reference and a composer mode, and the segments table is back with a new predicate format
+          - The composer stores a document in `contentJson` instead of a block list (schema v14). Campaigns written before that are left unread rather than converted
+          - The Lists subscription filter and the bulk action bar understand all five contact states, not just subscribed and unsubscribed
+          - Exports and backups include the status column, the segments table and consent dates
+      - type: fixed
+        items:
+          - Restoring a backup keeps a suppressed address out of the audience even when its contact row claims to be subscribed
+          - A Mailchimp export whose Tags column is comma-separated keeps every tag instead of only the first
+
+  - version: 0.9.0
+    date: 2026-12-08
+    changes:
+      - type: added
+        items:
+          - A delivery connection now records its own channel (`smtp` or `resend`) instead of the app inferring it from the host
+          - The new `lib/delivery-channel.ts` declares what each channel can do, so a campaign is routed by capability rather than by a call-site check
+          - Resend single-send route (`/api/resend/send`) for campaigns that carry attachments
+          - Send logs keep the provider message id, for SMTP (`messageId`) and Resend (`id`)
+          - A permanent SMTP rejection (5xx) suppresses the address as `invalid` instead of retrying it on every future campaign
+          - Connections restored from a backup that has no password show "Needs password" in Settings
+          - Send test from the compose screen: one copy to an address you choose, prefixed `[TEST]`, never recorded as a delivery
+          - Attachments are measured against the provider limits before a send (25 MB of file content, 40 MB encoded) and blocked file types are refused when you add them
+          - Reopening a sent campaign starts a new run, and the Delivery screen lets you switch between runs instead of losing the previous log
+      - type: changed
+        items:
+          - IndexedDB schema moved to v11: campaigns and send logs carry a `run`, so a new send no longer erases the previous delivery history
+          - The Settings section called SMTP is now Delivery, and the sidebar reports "Checking the connection" rather than "Checking SMTP"
+          - Retry classification reads the SMTP reply code, so a hard bounce is no longer retried as a transient failure
+      - type: removed
+        items:
+          - Removed `components/send-campaign.tsx`, a legacy compose screen no route mounted; its test-send logic moved to `lib/test-send.ts`
+      - type: fixed
+        items:
+          - Resend campaigns with any uploaded image or attachment failed for every recipient, because the batch endpoint rejects attachments; they now go out one email per request
+          - Backups no longer contain SMTP passwords or API keys, since the snapshot file is often kept in a synced folder
+          - A Resend batch response is matched positionally to the recipients it was sent for instead of marking everyone as delivered
+          - Restoring a backup no longer merges the delivery logs of different runs into a single row
+
   - version: 0.8.2
     date: 2026-12-06
     changes:

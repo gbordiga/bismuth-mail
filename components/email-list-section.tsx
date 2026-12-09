@@ -1,14 +1,30 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useMemo } from "react"
 import { Page, PageEmpty, PageHeader, PageList, PageListHeader, PageRow, PageTab, PageTabs, PageToolbar } from "@/components/page-layout"
 import { db, type EmailList, type Contact, type CustomField, type SuppressedEmail } from "@/lib/db"
 import { downloadCsv, parseCSV } from "@/lib/csv"
 import { isValidEmail, normalizeEmail } from "@/lib/email"
-import { planContactImport } from "@/lib/import-contacts"
+import { planContactImport, buildImportOutcome, DEFAULT_IMPORT_UPSERT_MODE, IMPORT_UPSERT_MODES, IMPORT_UPSERT_MODE_HINTS, IMPORT_UPSERT_MODE_LABELS, IMPORT_REJECTION_REASON_LABELS, IMPORT_REJECTION_LIMIT, rejectionCsvRows, rejectionRowsForCsv, type ImportRejection, type ImportUpsertMode } from "@/lib/import-contacts"
+import { customFieldNameForColumn, guessImportMapping, unmappedImportColumns } from "@/lib/import-headers"
+import { detectMailchimpMapping, planMailchimpImport, type ImportSource, type MailchimpMapping } from "@/lib/import-mailchimp"
 import { formatTagsCell, normalizeTag } from "@/lib/tags"
-import { addTagsToEmails, addTagToEmails, countOtherLists, listTagsByEmail, removeTagFromEmails } from "@/lib/repositories/tag-repository"
-import { copyName, filterByQuery, filterContacts } from "@/lib/operator"
+import {
+  CONTACT_STATUSES,
+  CONTACT_STATUS_HINTS,
+  CONTACT_STATUS_LABELS,
+  contactStatusLabel,
+  effectiveContactStatus,
+  type ContactStatus,
+} from "@/lib/contact-status"
+import { setContactStatusByIds, markContactsCleaned } from "@/lib/repositories/contact-repository"
+import { applyImportOutcome, applyImportUpdates } from "@/lib/repositories/import-repository"
+import { SUPPRESSION_REASON_LABELS, normalizeSuppressionReason } from "@/lib/suppression"
+import { ContactTimelineDialog } from "@/components/contact-timeline"
+import { loadLastContactByEmail } from "@/lib/repositories/timeline-repository"
+import { lastContactMeta } from "@/lib/reports"
+import { addTagToEmails, countOtherLists, listTagsByEmail, removeTagFromEmails } from "@/lib/repositories/tag-repository"
+import { copyName, filterByQuery, filterContacts, type SubscriptionFilter } from "@/lib/operator"
 import {
   getSuppressedEmailSet,
   listSuppressedEmails,
@@ -49,7 +65,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { PageSearch } from "@/components/page-search"
-import { Plus, Pencil, Trash2, Upload, X, Download, UserPlus, Sparkles, UserMinus, UserCheck, Ban, Copy, MoreHorizontal, Users } from "lucide-react"
+import { Plus, Pencil, Trash2, Upload, X, Download, UserPlus, Sparkles, UserMinus, UserCheck, Ban, Copy, MoreHorizontal, Users, History, ChevronDown, Tag } from "lucide-react"
 import { toast } from "sonner"
 
 // --- List Management Component ---
@@ -80,6 +96,11 @@ export function EmailListSection() {
   // CSV Import state
   const [csvData, setCsvData] = useState<string[][]>([])
   const [csvMapping, setCsvMapping] = useState<Record<string, number>>({})
+  const [importSource, setImportSource] = useState<ImportSource>("generic")
+  const [mailchimpMapping, setMailchimpMapping] = useState<MailchimpMapping | null>(null)
+  // Which behaviour an import applies to a contact the list already has. One choice for custom
+  // data and tags together, because a row reported as skipped must not be mutated either way.
+  const [importUpsert, setImportUpsert] = useState<ImportUpsertMode>(DEFAULT_IMPORT_UPSERT_MODE)
   const [searchQuery, setSearchQuery] = useState("")
   const [listQuery, setListQuery] = useState("")
   const [lastCleanupResult, setLastCleanupResult] = useState<{
@@ -90,19 +111,30 @@ export function EmailListSection() {
   } | null>(null)
   const [lastImportReport, setLastImportReport] = useState<{
     imported: number
+    updated: number
+    /** Addresses already on the list. Counted as skipped only when the mode refuses to touch them. */
+    existing: number
     skipped: number
     invalid: number
     duplicatesInImport: number
-    existingSkipped: number
     suppressedSkipped: number
+    /** The rows that were not imported, with the reason, so one toast is not the whole story. */
+    rejected: ImportRejection[]
+    rejectedTotal: number
+    upsert: ImportUpsertMode
     at: Date
   } | null>(null)
   const [contactPage, setContactPage] = useState(1)
-  const [subscriptionFilter, setSubscriptionFilter] = useState<"all" | "subscribed" | "unsubscribed">("all")
+  const [subscriptionFilter, setSubscriptionFilter] = useState<SubscriptionFilter>("all")
   const [tagFilter, setTagFilter] = useState("all")
   const [tagsByEmail, setTagsByEmail] = useState<Map<string, string[]>>(new Map())
   const [otherListCounts, setOtherListCounts] = useState<Map<string, number>>(new Map())
+  // "Last contact with this address", derived from sendLogs like everything else about delivery.
+  // Derived rather than stored: a column would go stale the first time a send wrote a log but
+  // did not update the contact, and a value computed from the log cannot.
+  const [lastContactByEmail, setLastContactByEmail] = useState<Map<string, Date>>(new Map())
   const [selectedContactIds, setSelectedContactIds] = useState<number[]>([])
+  const [timelineEmail, setTimelineEmail] = useState<string | null>(null)
   const [tagDialog, setTagDialog] = useState<"add" | "remove" | null>(null)
   const [tagTargets, setTagTargets] = useState<string[]>([])
   const [tagInput, setTagInput] = useState("")
@@ -129,9 +161,14 @@ export function EmailListSection() {
     const all = await db.contacts.where("listId").equals(listId).toArray()
     setContacts(all)
     const emails = all.map((contact) => contact.email)
-    const [tags, others] = await Promise.all([listTagsByEmail(emails), countOtherLists(listId, emails)])
+    const [tags, others, lastContact] = await Promise.all([
+      listTagsByEmail(emails),
+      countOtherLists(listId, emails),
+      loadLastContactByEmail(emails),
+    ])
     setTagsByEmail(tags)
     setOtherListCounts(others)
+    setLastContactByEmail(lastContact)
   }, [])
 
   useEffect(() => {
@@ -314,6 +351,8 @@ export function EmailListSection() {
         listId: selectedList!.id!,
         subscribedAt: new Date(),
         unsubscribed: false,
+        status: "subscribed",
+        consent: { source: "manual", at: new Date() },
       })
       toast.success("Contact added")
     }
@@ -329,12 +368,41 @@ export function EmailListSection() {
     loadLists()
   }
 
+  async function handleSetStatus(status: ContactStatus) {
+    const ids = selectedContacts.flatMap((contact) => (contact.id == null ? [] : [contact.id]))
+    if (ids.length === 0) return
+    const emails = [...new Set(selectedContacts.map((contact) => normalizeEmail(contact.email)))]
+
+    if (status === "cleaned") {
+      // A hard bounce is a property of the address, so a manual clean has to reach every copy
+      // of it; otherwise the same person stays subscribed on another list.
+      for (const email of emails) await markContactsCleaned(email)
+    } else {
+      await setContactStatusByIds(ids, status)
+    }
+    // Unsubscribing and cleaning are global facts about the address, so the suppression list
+    // has to agree with the contact rows; archiving and re-subscribing are local states.
+    if (status === "unsubscribed") {
+      for (const email of emails) await setEmailSubscription(email, true)
+    }
+    if (status === "subscribed") {
+      for (const email of emails) await unsuppressEmail(email)
+    }
+    setSelectedContactIds([])
+    toast.success(
+      `${ids.length} ${ids.length === 1 ? "contact" : "contacts"} marked ${contactStatusLabel(status).toLowerCase()}`,
+    )
+    await loadContacts(selectedList!.id!)
+    await loadLists()
+  }
+
   function handleExportCsv() {
     if (!selectedList) return
     const headers = [
       "email",
       "firstName",
       "lastName",
+      "status",
       "unsubscribed",
       "tags",
       ...selectedList.customFields.map((field) => field.name),
@@ -345,6 +413,7 @@ export function EmailListSection() {
         contact.email,
         contact.firstName,
         contact.lastName,
+        effectiveContactStatus(contact),
         contact.unsubscribed ? "yes" : "no",
         formatTagsCell(tagsByEmail.get(normalizeEmail(contact.email)) ?? []),
         ...selectedList.customFields.map((field) => contact.customData[field.name] ?? ""),
@@ -359,20 +428,21 @@ export function EmailListSection() {
       toast.error("Please enter a valid email address")
       return
     }
+    // A manual block is a suppression and nothing else. Writing `unsubscribed` onto the contact
+    // rows would record a consent statement the person never made, and removing the block later
+    // would silently re-subscribe them; the suppression alone already outranks any status.
     await suppressEmail(suppressEmailInput, "manual")
-    await setEmailSubscription(suppressEmailInput, true)
     setSuppressEmailInput("")
     toast.success("Email added to the global suppression list")
     loadLists()
-    if (selectedList) loadContacts(selectedList.id!)
   }
 
   async function handleRemoveSuppressed(email: string) {
+    // Only the block is lifted. Whatever the contact rows say is what applies again, so an
+    // address removed from the block list is not granted `subscribed` by the removal.
     await unsuppressEmail(email)
-    await setEmailSubscription(email, false)
-    toast.success("Email removed from suppression")
+    toast.success("Email removed from suppression. Its contact status applies again.")
     loadLists()
-    if (selectedList) loadContacts(selectedList.id!)
   }
 
   function handleExportSuppressed() {
@@ -382,7 +452,11 @@ export function EmailListSection() {
     }
     downloadCsv("suppressed-emails.csv", [
       ["email", "reason", "createdAt"],
-      ...suppressed.map((row) => [row.email, row.reason, row.createdAt ? new Date(row.createdAt).toISOString() : ""]),
+      ...suppressed.map((row) => [
+        row.email,
+        normalizeSuppressionReason(row.reason),
+        row.createdAt ? new Date(row.createdAt).toISOString() : "",
+      ]),
     ])
     toast.success(`Exported ${suppressed.length} suppressed emails`)
   }
@@ -414,22 +488,26 @@ export function EmailListSection() {
         return
       }
       setCsvData(rows)
-      // Auto-map common column names
-      const headers = rows[0].map((h) => h.toLowerCase())
+      // A Mailchimp export is recognised by its headers, so the operator does not have to map
+      // a dozen columns the app already knows how to read.
+      const mailchimp = detectMailchimpMapping(rows[0])
+      setMailchimpMapping(mailchimp)
+      setImportSource(mailchimp ? "mailchimp" : "generic")
+      setImportUpsert(DEFAULT_IMPORT_UPSERT_MODE)
+      const headers = rows[0]
+      // The guess is token-equality against a small alias table, so "Mailing Address" does not
+      // become the email column and "First Purchase Date" does not become the first name.
+      const guessed = guessImportMapping(headers)
       const mapping: Record<string, number> = {}
-      headers.forEach((h, i) => {
-        if (h.includes("email") || h.includes("mail")) mapping.email = i
-        if (h.includes("first") || h.includes("nome")) mapping.firstName = i
-        if (h.includes("last") || h.includes("cognome") || h.includes("surname")) mapping.lastName = i
-        if (h.includes("unsub") || h === "status") mapping.unsubscribed = i
-        if (h === "tag" || h === "tags") mapping.tags = i
-      })
-      // Map custom fields
-      if (selectedList?.customFields) {
-        selectedList.customFields.forEach((cf) => {
-          const idx = headers.findIndex((h) => h === cf.name.toLowerCase())
-          if (idx !== -1) mapping[`custom_${cf.name}`] = idx
-        })
+      for (const [role, column] of Object.entries(guessed)) {
+        mapping[role] = column as number
+      }
+      // A declared custom field is still matched by name, because that is a name the operator
+      // chose and expects to round-trip.
+      for (const cf of selectedList?.customFields ?? []) {
+        const wanted = cf.name.trim().toLowerCase()
+        const idx = headers.findIndex((h) => h.trim().toLowerCase() === wanted)
+        if (idx !== -1) mapping[`custom_${cf.name}`] = idx
       }
       setCsvMapping(mapping)
       setImportDialogOpen(true)
@@ -438,21 +516,141 @@ export function EmailListSection() {
     e.target.value = ""
   }
 
+  /** Adds an ignored column as a custom field on the list and maps it, in one click. */
+  async function handleAddIgnoredColumnAsCustomField(columnIndex: number) {
+    if (!selectedList) return
+    const header = csvData[0]?.[columnIndex] ?? ""
+    const name = customFieldNameForColumn(header)
+    if (!name) return
+    if (selectedList.customFields.some((field) => field.name.toLowerCase() === name.toLowerCase())) {
+      setCsvMapping((current) => ({ ...current, [`custom_${name}`]: columnIndex }))
+      return
+    }
+    // The list remembers the field so the next import maps it by name; text is the only type an
+    // unknown column can honestly be given.
+    const customFields = [...selectedList.customFields, { name, type: "text" as const }]
+    await db.emailLists.update(selectedList.id!, { customFields })
+    setSelectedList({ ...selectedList, customFields })
+    setCsvMapping((current) => ({ ...current, [`custom_${name}`]: columnIndex }))
+    toast.success(`Added "${name}" as a custom field`)
+  }
+
   async function handleImport() {
+    const dataRows = csvData.slice(1)
+    const existingContacts = await db.contacts.where("listId").equals(selectedList!.id!).toArray()
+    const suppressedEmails = await getSuppressedEmailSet()
+    const existingEmails = existingContacts.map((c) => c.email)
+    const importedAt = new Date()
+
+    /**
+     * One report for both file formats. The important part is that the numbers describe what
+     * actually happened: in `skip` mode an existing contact is skipped; in the other two modes it
+     * is either updated or left alone because it already had every value the file carries, and
+     * either way it is not counted as "skipped" as though the import had refused it.
+     */
+    function describeOutcome(args: {
+      imported: number
+      updated: number
+      existing: number
+      invalid: number
+      duplicatesInFile: number
+      suppressedSkipped: number
+    }): void {
+      const skipped =
+        args.invalid + args.duplicatesInFile + args.suppressedSkipped + (importUpsert === "skip" ? args.existing : 0)
+      setLastImportReport({
+        imported: args.imported,
+        updated: args.updated,
+        existing: args.existing,
+        skipped,
+        invalid: args.invalid,
+        duplicatesInImport: args.duplicatesInFile,
+        suppressedSkipped: args.suppressedSkipped,
+        rejected: planRejected,
+        rejectedTotal: planRejectedTotal,
+        upsert: importUpsert,
+        at: importedAt,
+      })
+      const parts = [`${args.imported} added`]
+      if (args.updated > 0) parts.push(`${args.updated} updated`)
+      if (importUpsert !== "skip" && args.existing > args.updated) {
+        parts.push(`${args.existing - args.updated} already complete`)
+      }
+      if (skipped > 0) {
+        parts.push(
+          `${skipped} skipped (invalid: ${args.invalid}, duplicates in file: ${args.duplicatesInFile}, already in list: ${importUpsert === "skip" ? args.existing : 0}, suppressed: ${args.suppressedSkipped})`,
+        )
+      }
+      toast.success(`${parts.join(", ")}.`)
+    }
+
+    let planRejected: ImportRejection[] = []
+    let planRejectedTotal = 0
+
+    if (importSource === "mailchimp" && mailchimpMapping) {
+      const plan = planMailchimpImport({
+        dataRows,
+        mapping: mailchimpMapping,
+        existingEmails,
+        existingContacts,
+        suppressedEmails,
+        upsert: importUpsert,
+      })
+      planRejected = plan.rejected
+      planRejectedTotal = plan.rejectedTotal
+      const statusByEmail = new Map(plan.statusByEmail.map((row) => [row.email, row.status]))
+      const consentByEmail = new Map(plan.consentByEmail.map((row) => [row.email, row.at]))
+
+      // Both import paths build their rows here, so an unsubscribed or bounced row always writes
+      // the contact status *and* the global suppression together.
+      const outcome = buildImportOutcome({
+        listId: selectedList!.id!,
+        consentSource: "mailchimp-import",
+        importedAt,
+        rows: plan.toAdd.map((row) => ({
+          email: row.email,
+          firstName: row.firstName,
+          lastName: row.lastName,
+          customData: row.customData,
+          status: statusByEmail.get(row.email) ?? "subscribed",
+          at: consentByEmail.get(row.email),
+        })),
+        // A Mailchimp row for an address already on the list creates no contact row, but its
+        // unsubscribe or bounce is still a fact the global suppression has to carry.
+        suppressionRows: plan.statusByEmail,
+      })
+      const toAdd = outcome.contacts
+
+      // Tags, contact rows and the global suppressions land together: Mailchimp keeps
+      // unsubscribes and bounces in its own suppression list, and carrying them over means a
+      // migrated audience is not mailed the people who already left, on any list.
+      await applyImportOutcome(outcome, plan.tagsToAdd)
+      const { updated } = await applyImportUpdates(selectedList!.id!, plan.updates)
+
+      describeOutcome({
+        imported: toAdd.length,
+        updated,
+        existing: plan.alreadyInList,
+        invalid: plan.invalid,
+        duplicatesInFile: plan.duplicatesInFile,
+        suppressedSkipped: plan.suppressedSkipped,
+      })
+      setImportDialogOpen(false)
+      setCsvData([])
+      setMailchimpMapping(null)
+      loadContacts(selectedList!.id!)
+      loadLists()
+      return
+    }
+
     if (csvMapping.email === undefined) {
       toast.error("Please map the email column")
       return
     }
-    const dataRows = csvData.slice(1)
-
-    const existingContacts = await db.contacts.where("listId").equals(selectedList!.id!).toArray()
-    const suppressedEmails = await getSuppressedEmailSet()
     const custom: Record<string, number> = {}
-    if (selectedList?.customFields) {
-      for (const cf of selectedList.customFields) {
-        const idx = csvMapping[`custom_${cf.name}`]
-        if (idx !== undefined) custom[cf.name] = idx
-      }
+    for (const cf of selectedList?.customFields ?? []) {
+      const idx = csvMapping[`custom_${cf.name}`]
+      if (idx !== undefined) custom[cf.name] = idx
     }
 
     const plan = planContactImport({
@@ -465,46 +663,53 @@ export function EmailListSection() {
         tags: csvMapping.tags,
         custom,
       },
-      existingEmails: existingContacts.map((c) => c.email),
+      existingEmails,
+      existingContacts,
       suppressedEmails,
+      upsert: importUpsert,
     })
+    planRejected = plan.rejected
 
-    const toAdd: Omit<Contact, "id">[] = plan.toAdd.map((row) => ({
+    // Both import paths build their rows here, so an unsubscribed row always writes the contact
+    // status *and* the global suppression: without the suppression the person is still reachable
+    // through every other list they are on.
+    const outcome = buildImportOutcome({
       listId: selectedList!.id!,
-      email: row.email,
-      firstName: row.firstName,
-      lastName: row.lastName,
-      customData: row.customData,
-      subscribedAt: new Date(),
-      unsubscribed: row.unsubscribed,
-    }))
-    const skipped = plan.invalid + plan.duplicatesInFile + plan.alreadyInList + plan.suppressedSkipped
-
-    if (toAdd.length > 0) {
-      await db.contacts.bulkAdd(toAdd)
-    }
-    for (const assignment of plan.tagsByEmail) {
-      await addTagsToEmails([assignment.email], assignment.tags)
-    }
-
-    setLastImportReport({
-      imported: toAdd.length,
-      skipped,
-      invalid: plan.invalid,
-      duplicatesInImport: plan.duplicatesInFile,
-      existingSkipped: plan.alreadyInList,
-      suppressedSkipped: plan.suppressedSkipped,
-      at: new Date(),
+      consentSource: "csv-import",
+      importedAt,
+      rows: plan.toAdd.map((row) => ({
+        email: row.email,
+        firstName: row.firstName,
+        lastName: row.lastName,
+        customData: row.customData,
+        status: row.unsubscribed ? "unsubscribed" : "subscribed",
+      })),
     })
+    const toAdd = outcome.contacts
 
-    const tagged = plan.tagsByEmail.length
-    toast.success(
-      `Imported ${toAdd.length}. Skipped ${skipped} (invalid: ${plan.invalid}, duplicates in file: ${plan.duplicatesInFile}, already in list: ${plan.alreadyInList}, suppressed: ${plan.suppressedSkipped})${tagged > 0 ? ` Tags updated for ${tagged} emails.` : ""}`,
-    )
+    // Rows, tags and the global suppressions land together: an unsubscribed row from a generic
+    // CSV is a person who asked to stop, not a note about one list.
+    await applyImportOutcome(outcome, plan.tagsToAdd)
+    const { updated } = await applyImportUpdates(selectedList!.id!, plan.updates)
+
+    describeOutcome({
+      imported: toAdd.length,
+      updated,
+      existing: plan.alreadyInList,
+      invalid: plan.invalid,
+      duplicatesInFile: plan.duplicatesInFile,
+      suppressedSkipped: plan.suppressedSkipped,
+    })
     setImportDialogOpen(false)
     setCsvData([])
+    setMailchimpMapping(null)
     loadContacts(selectedList!.id!)
     loadLists()
+  }
+
+  function handleExportRejectedRows() {
+    if (!lastImportReport || lastImportReport.rejected.length === 0) return
+    downloadCsv("rejected-import-rows.csv", rejectionRowsForCsv(rejectionCsvRows(lastImportReport.rejected)))
   }
 
   async function handleCleanList() {
@@ -662,6 +867,7 @@ export function EmailListSection() {
         customData: { ...contact.customData },
         subscribedAt: new Date(),
         unsubscribed: contact.unsubscribed,
+        status: effectiveContactStatus(contact),
       })
     }
     if (toCopy.length > 0) await db.contacts.bulkAdd(toCopy)
@@ -674,6 +880,93 @@ export function EmailListSection() {
   const CONTACT_PAGE_SIZE = 50
   const contactPageCount = Math.max(1, Math.ceil(filteredContacts.length / CONTACT_PAGE_SIZE))
   const pagedContacts = filteredContacts.slice((contactPage - 1) * CONTACT_PAGE_SIZE, contactPage * CONTACT_PAGE_SIZE)
+
+  // Derived from the mapping rather than tracked alongside it: adding a column as a custom field
+  // maps it, the mapping changes, and the column leaves the ignored list on the next render.
+  // Mailchimp exports read every column they recognise, so nothing is "ignored" there.
+  const importIgnoredColumns =
+    importSource === "mailchimp"
+      ? []
+      : unmappedImportColumns(
+          csvData[0] ?? [],
+          Object.values(csvMapping).filter((index): index is number => typeof index === "number"),
+        )
+
+  /**
+   * A dry run of the import while the dialog is open: the same planner, the same inputs, nothing
+   * written. It is what lets the dialog name the rows it will refuse before the operator commits
+   * to them, instead of one aggregate toast afterwards.
+   */
+  const importPreview = useMemo(() => {
+    if (!selectedList || csvData.length < 2) return null
+    const dataRows = csvData.slice(1)
+    const existingEmails = contacts.map((contact) => contact.email)
+    const existingContactRows = contacts.map((contact) => ({
+      email: contact.email,
+      firstName: contact.firstName,
+      lastName: contact.lastName,
+      customData: contact.customData,
+    }))
+    const suppressedEmails = suppressed.map((row) => row.email)
+
+    if (importSource === "mailchimp" && mailchimpMapping) {
+      const plan = planMailchimpImport({
+        dataRows,
+        mapping: mailchimpMapping,
+        existingEmails,
+        existingContacts: existingContactRows,
+        suppressedEmails,
+        upsert: importUpsert,
+      })
+      return {
+        rejected: plan.rejected,
+        rejectedTotal: plan.rejectedTotal,
+        added: plan.toAdd.length,
+        updated: plan.updates.length,
+        existing: plan.alreadyInList,
+        blockingProblem: null,
+      }
+    }
+
+    if (csvMapping.email === undefined) {
+      return {
+        rejected: [] as ImportRejection[],
+        rejectedTotal: 0,
+        added: 0,
+        updated: 0,
+        existing: 0,
+        blockingProblem: "Map the email column to continue." as string | null,
+      }
+    }
+    const custom: Record<string, number> = {}
+    for (const cf of selectedList.customFields) {
+      const idx = csvMapping[`custom_${cf.name}`]
+      if (idx !== undefined) custom[cf.name] = idx
+    }
+    const plan = planContactImport({
+      dataRows,
+      mapping: {
+        email: csvMapping.email,
+        firstName: csvMapping.firstName,
+        lastName: csvMapping.lastName,
+        unsubscribed: csvMapping.unsubscribed,
+        tags: csvMapping.tags,
+        custom,
+      },
+      existingEmails,
+      existingContacts: existingContactRows,
+      suppressedEmails,
+      upsert: importUpsert,
+    })
+    return {
+      rejected: plan.rejected,
+      rejectedTotal: plan.rejectedTotal,
+      added: plan.toAdd.length,
+      updated: plan.updates.length,
+      existing: plan.alreadyInList,
+      blockingProblem: null as string | null,
+    }
+  }, [selectedList, csvData, contacts, suppressed, importSource, mailchimpMapping, csvMapping, importUpsert])
 
   // --- Render: List View ---
   if (!selectedList) {
@@ -741,7 +1034,7 @@ export function EmailListSection() {
               <PageListHeader>
                 <span className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1">Name</span>
-                <span className="hidden w-24 shrink-0 text-right sm:block">Contacts</span>
+                <span className="hidden w-28 shrink-0 text-right sm:block">Contacts</span>
                 <span className="size-9 shrink-0" />
               </PageListHeader>
               {visibleLists.map((list) => (
@@ -758,8 +1051,8 @@ export function EmailListSection() {
                       <span className="block truncate text-sm text-muted-foreground">{list.description}</span>
                     ) : null}
                   </button>
-                  <span className="hidden w-24 shrink-0 text-right text-xs tabular-nums text-muted-foreground sm:block">
-                    {list.contactCount}
+                  <span className="hidden w-28 shrink-0 text-right text-xs tabular-nums text-muted-foreground sm:block">
+                    {list.contactCount} {list.contactCount === 1 ? "contact" : "contacts"}
                   </span>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -794,7 +1087,8 @@ export function EmailListSection() {
         {listsTab === "suppression" && (
           <>
             <p className="page-description">
-              These addresses are skipped on every message, across all lists.
+              These addresses are skipped on every message, across all lists. A block added here does not change the
+              contact's status: remove it and whatever the contact row says applies again.
             </p>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <Input
@@ -828,21 +1122,28 @@ export function EmailListSection() {
               <PageList>
                 <PageListHeader>
                   <span className="min-w-0 flex-1">Email</span>
+                  <span className="hidden w-56 shrink-0 text-xs sm:block">Reason</span>
                   <span className="w-20 shrink-0 text-right">Actions</span>
                 </PageListHeader>
-                {suppressed.map((row) => (
-                  <PageRow key={row.email}>
-                    <span className="min-w-0 flex-1 truncate font-mono text-sm">{row.email}</span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="w-20 justify-end"
-                      onClick={() => void handleRemoveSuppressed(row.email)}
-                    >
-                      Remove
-                    </Button>
-                  </PageRow>
-                ))}
+                {suppressed.map((row) => {
+                  const reason = normalizeSuppressionReason(row.reason)
+                  return (
+                    <PageRow key={row.email}>
+                      <span className="min-w-0 flex-1 truncate font-mono text-sm">{row.email}</span>
+                      <span className="hidden w-56 shrink-0 truncate text-xs text-muted-foreground sm:block">
+                        {SUPPRESSION_REASON_LABELS[reason]}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="w-20 justify-end"
+                        onClick={() => void handleRemoveSuppressed(row.email)}
+                      >
+                        Remove
+                      </Button>
+                    </PageRow>
+                  )
+                })}
               </PageList>
             )}
           </>
@@ -966,7 +1267,7 @@ export function EmailListSection() {
           <input id="csv-upload" type="file" accept=".csv,.txt" className="hidden" onChange={handleFileUpload} />
           <Button onClick={openCreateContact}>
             <UserPlus className="size-4" />
-            Add
+            Add contact
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1012,7 +1313,7 @@ export function EmailListSection() {
         <Select
           value={subscriptionFilter}
           onValueChange={(v) => {
-            setSubscriptionFilter(v as "all" | "subscribed" | "unsubscribed")
+            setSubscriptionFilter(v as SubscriptionFilter)
             setContactPage(1)
           }}
         >
@@ -1021,8 +1322,11 @@ export function EmailListSection() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All contacts</SelectItem>
-            <SelectItem value="subscribed">Subscribed</SelectItem>
-            <SelectItem value="unsubscribed">Unsubscribed</SelectItem>
+            {CONTACT_STATUSES.map((status) => (
+              <SelectItem key={status} value={status}>
+                {CONTACT_STATUS_LABELS[status]}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
         <Select
@@ -1049,14 +1353,36 @@ export function EmailListSection() {
         <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2">
           <span className="mr-1 text-sm font-medium">{selectedContacts.length} selected</span>
           <Button size="sm" variant="outline" onClick={() => openTagDialog("add", selectedContacts.map((contact) => contact.email))}>
-            Tag
+            <Tag className="size-3.5" />
+            Add tag
           </Button>
           <Button size="sm" variant="outline" onClick={() => openTagDialog("remove", selectedContacts.map((contact) => contact.email))}>
-            Untag
+            <Tag className="size-3.5" />
+            Remove tag
           </Button>
           <Button size="sm" variant="outline" onClick={() => void handleBulkUnsubscribe()}>
             Unsubscribe
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline">
+                Set status
+                <ChevronDown className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-72">
+              {CONTACT_STATUSES.map((status) => (
+                <DropdownMenuItem
+                  key={status}
+                  onClick={() => void handleSetStatus(status)}
+                  className="flex flex-col items-start gap-0.5"
+                >
+                  <span>{CONTACT_STATUS_LABELS[status]}</span>
+                  <span className="text-xs text-muted-foreground">{CONTACT_STATUS_HINTS[status]}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             size="sm"
             variant="outline"
@@ -1087,12 +1413,28 @@ export function EmailListSection() {
         </p>
       )}
       {lastImportReport && (
-        <p className="inline-hint">
-          Import: {lastImportReport.imported} added, {lastImportReport.skipped} skipped
-          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setLastImportReport(null)}>
+        <div className="inline-hint">
+          <span>
+            Import ({IMPORT_UPSERT_MODE_LABELS[lastImportReport.upsert].toLowerCase()}):{" "}
+            {lastImportReport.imported} added
+            {lastImportReport.updated > 0 ? `, ${lastImportReport.updated} updated` : ""}
+            {lastImportReport.skipped > 0 ? `, ${lastImportReport.skipped} skipped` : ""}
+          </span>
+          {lastImportReport.rejected.length > 0 ? (
+            <Button size="sm" variant="ghost" className="ml-auto" onClick={handleExportRejectedRows}>
+              <Download className="size-3.5" />
+              Export {lastImportReport.rejectedTotal} rejected
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            className={lastImportReport.rejected.length > 0 ? "" : "ml-auto"}
+            onClick={() => setLastImportReport(null)}
+          >
             Dismiss
           </Button>
-        </p>
+        </div>
       )}
 
       {contacts.length === 0 ? (
@@ -1145,13 +1487,14 @@ export function EmailListSection() {
                 })
                 .filter(Boolean)
               const meta = [
-                displayName || null,
-                contactTags.length > 0 ? contactTags.join(", ") : null,
                 otherLists > 0 ? `also in ${otherLists} ${otherLists === 1 ? "list" : "lists"}` : null,
+                contact.consent ? `from ${contact.consent.source}` : null,
+                lastContactMeta(lastContactByEmail.get(normalizeEmail(contact.email)) ?? null),
                 ...customBits,
               ]
                 .filter(Boolean)
                 .join(" · ")
+              const status = effectiveContactStatus(contact)
               return (
                 <PageRow key={contact.id}>
                   <Checkbox
@@ -1162,12 +1505,25 @@ export function EmailListSection() {
                     aria-label={`Select ${contact.email}`}
                   />
                   <button type="button" className="list-row-button" onClick={() => openEditContact(contact)}>
-                    <span className="block truncate font-mono text-sm">{contact.email}</span>
-                    {meta ? <span className="block truncate text-sm text-muted-foreground">{meta}</span> : null}
+                    <span className="block truncate text-sm font-medium">{displayName || contact.email}</span>
+                    <span className="block truncate font-mono text-xs text-muted-foreground">
+                      {displayName ? contact.email : "No name"}
+                    </span>
+                    {contactTags.length > 0 ? (
+                      <span className="mt-1 flex flex-wrap gap-1">
+                        {contactTags.map((tag) => (
+                          <Badge key={tag} variant="secondary" className="font-sans">
+                            <Tag className="size-3" aria-hidden />
+                            {tag}
+                          </Badge>
+                        ))}
+                      </span>
+                    ) : null}
+                    {meta ? <span className="mt-0.5 block truncate text-xs text-muted-foreground">{meta}</span> : null}
                   </button>
-                  <span className="hidden w-28 shrink-0 text-xs text-muted-foreground sm:block">
-                    {contact.unsubscribed ? "Unsubscribed" : "Subscribed"}
-                  </span>
+                  <Badge variant={status === "cleaned" || status === "unsubscribed" ? "outline" : "secondary"} className="hidden w-28 shrink-0 sm:inline-flex">
+                    {contactStatusLabel(status)}
+                  </Badge>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="icon" aria-label={`Actions for ${contact.email}`}>
@@ -1179,9 +1535,15 @@ export function EmailListSection() {
                         <Pencil className="size-4" />
                         Edit
                       </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setTimelineEmail(contact.email)}>
+                        <History className="size-4" />
+                        Delivery timeline
+                      </DropdownMenuItem>
                       <DropdownMenuItem onClick={() => openTagDialog("add", [contact.email])}>
+                        <Tag className="size-4" />
                         Add tag
                       </DropdownMenuItem>
+                      <DropdownMenuSeparator />
                       <DropdownMenuItem onClick={() => handleToggleUnsubscribe(contact)}>
                         {contact.unsubscribed ? (
                           <>
@@ -1382,9 +1744,88 @@ export function EmailListSection() {
           {csvData.length > 0 && (
             <div className="grid gap-4 py-2">
               <p className="text-xs text-muted-foreground">
-                During import, invalid emails and duplicates are automatically skipped. You will get a detailed report.
+                Invalid addresses, repeats in the file and suppressed addresses are refused and listed below with their
+                line number. A row marked as unsubscribed also joins the global suppression list, so the address stops
+                receiving mail on every list.
               </p>
               <p className="text-xs text-muted-foreground">CSV Headers: {csvData[0].join(", ")}</p>
+              <div className="grid grid-cols-2 items-center gap-4">
+                <Label>Format</Label>
+                <Select value={importSource} onValueChange={(v) => setImportSource(v as ImportSource)}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="generic">Generic CSV</SelectItem>
+                    <SelectItem value="mailchimp" disabled={!mailchimpMapping}>
+                      Mailchimp export
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {importSource === "mailchimp" && mailchimpMapping ? (
+                <div className="grid gap-1.5 rounded-md border bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground">
+                  <p className="font-medium text-foreground">Mailchimp columns recognised</p>
+                  <p>
+                    Email, name, Tags, Status and Timestamp of Opt-in are mapped automatically. Unsubscribed and
+                    cleaned addresses are also added to the global suppression list.
+                  </p>
+                </div>
+              ) : null}
+
+              {/* One three-way choice, applied to custom data and tags together. There is no
+                  fourth state where a row is "skipped" and still changes the contact. */}
+              <div className="grid gap-2 rounded-md border px-3 py-2.5">
+                <div className="grid grid-cols-2 items-center gap-4">
+                  <Label>Existing contacts</Label>
+                  <Select value={importUpsert} onValueChange={(v) => setImportUpsert(v as ImportUpsertMode)}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {IMPORT_UPSERT_MODES.map((mode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {IMPORT_UPSERT_MODE_LABELS[mode]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <p className="text-xs text-muted-foreground">{IMPORT_UPSERT_MODE_HINTS[importUpsert]}</p>
+              </div>
+
+              {/* A column the guess did not map. Showing it is the difference between "the app
+                  read my file" and "a column I expected silently disappeared". */}
+              {importIgnoredColumns.length > 0 ? (
+                <div className="grid gap-1.5 rounded-md border border-warning/30 bg-warning/5 px-3 py-2.5">
+                  <p className="text-xs font-medium text-warning-foreground">
+                    {importIgnoredColumns.length === 1
+                      ? "1 column will not be imported"
+                      : `${importIgnoredColumns.length} columns will not be imported`}
+                  </p>
+                  <ul className="grid gap-1">
+                    {importIgnoredColumns.map((columnIndex) => (
+                      <li key={columnIndex} className="flex items-center gap-2 text-xs">
+                        <span className="min-w-0 flex-1 truncate font-mono">
+                          {csvData[0]?.[columnIndex] || `Column ${columnIndex + 1}`}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-6 shrink-0 px-2 text-xs"
+                          onClick={() => void handleAddIgnoredColumnAsCustomField(columnIndex)}
+                        >
+                          <Plus className="size-3" />
+                          Add as custom field
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {importSource === "mailchimp" && mailchimpMapping ? null : (
               <div className="grid gap-3">
                 <div className="grid grid-cols-2 items-center gap-4">
                   <Label>Email Column *</Label>
@@ -1544,6 +1985,55 @@ export function EmailListSection() {
                   </div>
                 ))}
               </div>
+              )}
+
+              {/* The rows the import will refuse, previewed before it runs. A single aggregate
+                  toast at the end tells the operator a number; this tells them which lines. */}
+              {importPreview?.blockingProblem ? (
+                <p className="text-xs text-destructive">{importPreview.blockingProblem}</p>
+              ) : null}
+              {importPreview ? (
+                <p className="text-xs text-muted-foreground">
+                  {importPreview.added} will be added
+                  {importPreview.updated > 0 ? `, ${importPreview.updated} updated` : ""}
+                  {importUpsert === "skip" && importPreview.existing > 0
+                    ? `, ${importPreview.existing} skipped because they are already on this list`
+                    : ""}
+                  .
+                </p>
+              ) : null}
+              {importPreview && importPreview.rejectedTotal > 0 ? (
+                <div className="grid gap-1.5 rounded-md border px-3 py-2.5">
+                  <p className="text-xs font-medium text-foreground">
+                    {importPreview.rejectedTotal === 1
+                      ? "1 row will be rejected"
+                      : `${importPreview.rejectedTotal} rows will be rejected`}
+                    {importPreview.rejectedTotal > importPreview.rejected.length
+                      ? ` (showing the first ${importPreview.rejected.length})`
+                      : ""}
+                  </p>
+                  <ul className="grid gap-0.5">
+                    {importPreview.rejected.slice(0, 8).map((row) => (
+                      <li key={`${row.line}-${row.email}`} className="flex items-baseline gap-2 text-xs">
+                        <span className="w-10 shrink-0 text-right tabular-nums text-muted-foreground">
+                          L{row.line}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate font-mono">{row.email || "(empty)"}</span>
+                        <span className="shrink-0 text-muted-foreground">
+                          {IMPORT_REJECTION_REASON_LABELS[row.reason]}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {importPreview.rejectedTotal > 8 ? (
+                    <p className="text-xs text-muted-foreground">
+                      {importPreview.rejectedTotal > IMPORT_REJECTION_LIMIT
+                        ? `The first ${IMPORT_REJECTION_LIMIT} are kept for the CSV export.`
+                        : "The full list is exported as CSV once the import finishes."}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
 
               {/* Preview */}
               {csvData.length > 1 && (
@@ -1581,10 +2071,14 @@ export function EmailListSection() {
             <Button variant="outline" onClick={() => setImportDialogOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleImport}>Import {csvData.length > 1 ? csvData.length - 1 : 0} Contacts</Button>
+            <Button onClick={handleImport} disabled={importPreview?.blockingProblem != null}>
+              Import {csvData.length > 1 ? csvData.length - 1 : 0} Contacts
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ContactTimelineDialog email={timelineEmail} onOpenChange={(open) => !open && setTimelineEmail(null)} />
 
       <AlertDialog
         open={pendingDeleteContactId !== null}
@@ -1628,6 +2122,21 @@ export function EmailListSection() {
               }}
               placeholder="vip"
             />
+            {availableTags.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {availableTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    className="inline-flex items-center gap-1 rounded-md border bg-white px-2 py-0.5 text-xs hover:bg-muted"
+                    onClick={() => setTagInput(tag)}
+                  >
+                    <Tag className="size-3" aria-hidden />
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTagDialog(null)}>

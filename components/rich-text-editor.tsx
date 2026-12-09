@@ -34,6 +34,9 @@ import {
   Strikethrough,
   Link2,
   List as ListIcon,
+  ListOrdered,
+  Redo2,
+  Undo2,
   Pilcrow,
   RemoveFormatting,
   FileCode2,
@@ -42,6 +45,79 @@ import {
   Type,
   Check,
 } from "lucide-react"
+
+/**
+ * Formatting at the caret, so the toolbar can show which commands are on. The editor uses
+ * execCommand, so this is the only way to know the current state.
+ */
+interface EditorFormats {
+  bold: boolean
+  italic: boolean
+  underline: boolean
+  strike: boolean
+  bullets: boolean
+  numbers: boolean
+  align: "left" | "center" | "right" | null
+  block: "p" | "h1" | "h2" | "h3" | null
+}
+
+const EMPTY_FORMATS: EditorFormats = {
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  bullets: false,
+  numbers: false,
+  align: null,
+  block: null,
+}
+
+function readFormats(): EditorFormats {
+  try {
+    const state = (command: string) => {
+      try {
+        return document.queryCommandState(command)
+      } catch {
+        return false
+      }
+    }
+    // queryCommandValue returns the block tag name for formatBlock in Chromium.
+    const block = document.queryCommandValue("formatBlock").replace(/[<>]/g, "").toLowerCase()
+    return {
+      bold: state("bold"),
+      italic: state("italic"),
+      underline: state("underline"),
+      strike: state("strikeThrough"),
+      bullets: state("insertUnorderedList"),
+      numbers: state("insertOrderedList"),
+      align: state("justifyCenter") ? "center" : state("justifyRight") ? "right" : state("justifyLeft") ? "left" : null,
+      block: block === "h1" || block === "h2" || block === "h3" ? block : block === "p" ? "p" : null,
+    }
+  } catch {
+    return EMPTY_FORMATS
+  }
+}
+
+const PARAGRAPH_STYLES = [
+  { id: "p", label: "Normal text", className: "" },
+  { id: "h1", label: "Heading 1", className: "text-lg font-semibold" },
+  { id: "h2", label: "Heading 2", className: "text-base font-semibold" },
+  { id: "h3", label: "Heading 3", className: "text-sm font-semibold" },
+] as const
+
+function formatsEqual(a: EditorFormats, b: EditorFormats) {
+  return (
+    a.bold === b.bold &&
+    a.italic === b.italic &&
+    a.underline === b.underline &&
+    a.strike === b.strike &&
+    a.bullets === b.bullets &&
+    a.numbers === b.numbers &&
+    a.align === b.align &&
+    a.block === b.block
+  )
+}
+
 
 function sanitizeLinkHref(rawUrl: string): string | null {
   const trimmed = rawUrl.trim()
@@ -100,8 +176,8 @@ export function RichTextEditor({
   minHeight = "160px",
   maxHeight,
   toolbarEnd,
-  toolbarExtra,
   variant = "field",
+  fill = false,
 }: {
   value: string
   onChange: (html: string) => void
@@ -109,8 +185,8 @@ export function RichTextEditor({
   minHeight?: string
   maxHeight?: string
   toolbarEnd?: ReactNode
-  toolbarExtra?: ReactNode
   variant?: "field" | "letter"
+  fill?: boolean
 }) {
   const constrainHeight = Boolean(maxHeight)
   const editableRef = useRef<HTMLDivElement>(null)
@@ -123,6 +199,7 @@ export function RichTextEditor({
   const [linkUrl, setLinkUrl] = useState("https://")
   const [linkText, setLinkText] = useState("")
   const [activeFontId, setActiveFontId] = useState<string>("default")
+  const [formats, setFormats] = useState(EMPTY_FORMATS)
 
   const displayValue = isEmptyEditorHtml(value) ? "" : value
   const activeFont = editorFontById(activeFontId)
@@ -158,7 +235,14 @@ export function RichTextEditor({
     editableRef.current?.focus()
     document.execCommand(command, false, commandValue)
     saveSelection()
+    syncFormats()
     emitChange()
+  }
+
+  /** Refreshes the toolbar's pressed state from the caret, avoiding a render when nothing moved. */
+  function syncFormats() {
+    const next = readFormats()
+    setFormats((current) => (formatsEqual(current, next) ? current : next))
   }
 
   function syncActiveFontFromSelection() {
@@ -191,6 +275,7 @@ export function RichTextEditor({
     }
     setActiveFontId(font.id)
     saveSelection()
+    syncFormats()
     emitChange()
   }
 
@@ -275,6 +360,7 @@ export function RichTextEditor({
     const currentHtml = mode === "visual" ? editableRef.current?.innerHTML || value : currentHtmlSource
     setHtmlSource(currentHtml)
     setHasLocalDraft(true)
+    setFormats(EMPTY_FORMATS)
     setMode("html")
   }
 
@@ -286,23 +372,64 @@ export function RichTextEditor({
   }
 
   const tb = "h-7 w-7 p-0"
-  const sep = <div className="mx-0.5 h-5 w-px bg-border" />
+  /** Shared pressed look, so the toolbar shows what is on at the caret. */
+  const activeTb = "bg-accent text-accent-foreground"
+  const tbFor = (active: boolean) => cn(tb, active && activeTb)
+  const sep = <div className="h-5 w-px shrink-0 bg-border" aria-hidden="true" />
 
   const letterToolbar = variant === "letter"
 
   return (
-    <div className="grid gap-2">
+    <div className={cn(fill ? "flex min-h-0 flex-1 flex-col" : "grid gap-2")}>
       <div
         className={cn(
-          "flex items-center gap-0.5",
-          letterToolbar && "overflow-x-auto border-b px-6 py-1.5",
-          !letterToolbar && "flex-wrap",
-          variant === "field" && "rounded-md border bg-muted/30 p-0.5",
+          "flex flex-wrap items-center gap-0.5",
+          letterToolbar && "shrink-0 border-b px-6 py-1.5",
+          variant === "field" && "rounded-md border bg-muted/30 p-1",
         )}
       >
         <TooltipProvider delayDuration={300}>
           {mode === "visual" && (
             <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Undo"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("undo")
+                    }}
+                  >
+                    <Undo2 className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Undo (Ctrl+Z)</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tb}
+                    aria-label="Redo"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("redo")
+                    }}
+                  >
+                    <Redo2 className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Redo (Ctrl+Shift+Z)</TooltipContent>
+              </Tooltip>
+
+              {sep}
+
               <DropdownMenu
                 onOpenChange={(open) => {
                   if (open) {
@@ -318,12 +445,12 @@ export function RichTextEditor({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-7 gap-1 px-1.5 text-xs font-normal"
+                        className="h-7 gap-1 px-1.5 font-normal"
                         aria-label="Font"
                         onMouseDown={(e) => e.preventDefault()}
                       >
                         <Type className="size-3.5 shrink-0" />
-                        <span className="max-w-[5.5rem] truncate" style={{ fontFamily: activeFont.family }}>
+                        <span className="max-w-[5rem] truncate" style={{ fontFamily: activeFont.family }}>
                           {activeFont.label}
                         </span>
                         <ChevronDown className="size-3 opacity-60" />
@@ -366,8 +493,9 @@ export function RichTextEditor({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className={tb}
+                    className={tbFor(formats.bold)}
                     aria-label="Bold"
+                    aria-pressed={formats.bold}
                     onMouseDown={(e) => {
                       e.preventDefault()
                       exec("bold")
@@ -384,8 +512,9 @@ export function RichTextEditor({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className={tb}
+                    className={tbFor(formats.italic)}
                     aria-label="Italic"
+                    aria-pressed={formats.italic}
                     onMouseDown={(e) => {
                       e.preventDefault()
                       exec("italic")
@@ -402,8 +531,9 @@ export function RichTextEditor({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className={tb}
+                    className={tbFor(formats.underline)}
                     aria-label="Underline"
+                    aria-pressed={formats.underline}
                     onMouseDown={(e) => {
                       e.preventDefault()
                       exec("underline")
@@ -420,8 +550,9 @@ export function RichTextEditor({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className={tb}
+                    className={tbFor(formats.strike)}
                     aria-label="Strikethrough"
+                    aria-pressed={formats.strike}
                     onMouseDown={(e) => {
                       e.preventDefault()
                       exec("strikeThrough")
@@ -456,8 +587,9 @@ export function RichTextEditor({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className={tb}
+                    className={tbFor(formats.bullets)}
                     aria-label="Bullet list"
+                    aria-pressed={formats.bullets}
                     onMouseDown={(e) => {
                       e.preventDefault()
                       exec("insertUnorderedList")
@@ -468,6 +600,25 @@ export function RichTextEditor({
                 </TooltipTrigger>
                 <TooltipContent>Bullet list</TooltipContent>
               </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className={tbFor(formats.numbers)}
+                    aria-label="Numbered list"
+                    aria-pressed={formats.numbers}
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      exec("insertOrderedList")
+                    }}
+                  >
+                    <ListOrdered className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Numbered list</TooltipContent>
+              </Tooltip>
 
               {sep}
 
@@ -477,8 +628,9 @@ export function RichTextEditor({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className={tb}
+                    className={tbFor(formats.align === "left")}
                     aria-label="Align left"
+                    aria-pressed={formats.align === "left"}
                     onMouseDown={(e) => {
                       e.preventDefault()
                       exec("justifyLeft")
@@ -495,8 +647,9 @@ export function RichTextEditor({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className={tb}
+                    className={tbFor(formats.align === "center")}
                     aria-label="Align center"
+                    aria-pressed={formats.align === "center"}
                     onMouseDown={(e) => {
                       e.preventDefault()
                       exec("justifyCenter")
@@ -513,8 +666,9 @@ export function RichTextEditor({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className={tb}
+                    className={tbFor(formats.align === "right")}
                     aria-label="Align right"
+                    aria-pressed={formats.align === "right"}
                     onMouseDown={(e) => {
                       e.preventDefault()
                       exec("justifyRight")
@@ -528,78 +682,50 @@ export function RichTextEditor({
 
               {sep}
 
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-1.5 text-xs font-bold"
-                    onMouseDown={(e) => {
-                      e.preventDefault()
-                      exec("formatBlock", "h1")
-                    }}
-                  >
-                    H1
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Heading 1</TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-1.5 text-xs font-bold"
-                    onMouseDown={(e) => {
-                      e.preventDefault()
-                      exec("formatBlock", "h2")
-                    }}
-                  >
-                    H2
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Heading 2</TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-1.5 text-xs font-bold"
-                    onMouseDown={(e) => {
-                      e.preventDefault()
-                      exec("formatBlock", "h3")
-                    }}
-                  >
-                    H3
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Heading 3</TooltipContent>
-              </Tooltip>
+              <DropdownMenu
+                onOpenChange={(open) => {
+                  if (open) saveSelection()
+                }}
+              >
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 gap-1 px-1.5 font-medium"
+                        aria-label="Paragraph style"
+                        onMouseDown={(e) => e.preventDefault()}
+                      >
+                        <span className="w-5 shrink-0 text-center">
+                          {formats.block === "h1" ? "H1" : formats.block === "h2" ? "H2" : formats.block === "h3" ? "H3" : <Pilcrow className="mx-auto size-3.5" />}
+                        </span>
+                        <ChevronDown className="size-3 opacity-60" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent>Paragraph style</TooltipContent>
+                </Tooltip>
+                <DropdownMenuContent align="start" className="w-44">
+                  {PARAGRAPH_STYLES.map((style) => (
+                    <DropdownMenuItem
+                      key={style.id}
+                      className="gap-2"
+                      onSelect={(event) => {
+                        event.preventDefault()
+                        exec("formatBlock", style.id)
+                      }}
+                    >
+                      <Check className={cn("size-3.5 shrink-0", formats.block === style.id ? "opacity-100" : "opacity-0")} />
+                      <span className={cn("min-w-0 flex-1 truncate", style.className)}>{style.label}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
 
               {sep}
 
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className={tb}
-                    aria-label="Normal text"
-                    onMouseDown={(e) => {
-                      e.preventDefault()
-                      exec("formatBlock", "p")
-                    }}
-                  >
-                    <Pilcrow className="size-3.5" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Normal text</TooltipContent>
-              </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -622,53 +748,52 @@ export function RichTextEditor({
               {sep}
             </>
           )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                size="sm"
-                variant={mode === "visual" ? "secondary" : "ghost"}
-                className="h-7 w-7 p-0"
-                aria-label="Visual mode"
-                onClick={switchToVisual}
-              >
-                <Eye className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Visual mode</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                size="sm"
-                variant={mode === "html" ? "secondary" : "ghost"}
-                className="h-7 w-7 p-0"
-                aria-label="Raw HTML mode"
-                onClick={switchToHtml}
-              >
-                <FileCode2 className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Raw HTML mode</TooltipContent>
-          </Tooltip>
-          {toolbarEnd ? (
-            <>
-              {sep}
-              {toolbarEnd}
-            </>
-          ) : null}
-          {toolbarExtra ? (
-            <>
-              {sep}
-              {toolbarExtra}
-            </>
-          ) : null}
+          {/* The mode switch and the caller's slots sit together at the end of the row. */}
+          <div className="ml-auto flex items-center gap-0.5">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className={cn("h-7 w-7 p-0", mode === "visual" && activeTb)}
+                  aria-label="Visual mode"
+                  aria-pressed={mode === "visual"}
+                  onClick={switchToVisual}
+                >
+                  <Eye className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Visual mode</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className={cn("h-7 w-7 p-0", mode === "html" && activeTb)}
+                  aria-label="Raw HTML mode"
+                  aria-pressed={mode === "html"}
+                  onClick={switchToHtml}
+                >
+                  <FileCode2 className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Raw HTML mode</TooltipContent>
+            </Tooltip>
+            {toolbarEnd ? (
+              <>
+                {sep}
+                {toolbarEnd}
+              </>
+            ) : null}
+          </div>
         </TooltipProvider>
       </div>
 
       {mode === "visual" ? (
-        <div className="relative">
+        <div className={cn("relative", fill && "min-h-0 flex-1 overflow-y-auto")}>
           <div
             ref={editableRef}
             contentEditable
@@ -677,11 +802,12 @@ export function RichTextEditor({
               "letter-editor bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&_ul]:ml-4 [&_ul]:list-disc [&_ol]:ml-4 [&_ol]:list-decimal [&_h1]:text-[2rem] [&_h2]:text-2xl [&_h3]:text-lg [&_a]:text-blue-600 [&_a]:underline [&_img]:max-w-full [&_img]:h-auto [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-neutral-200 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_td]:border [&_td]:border-neutral-200 [&_td]:px-2 [&_td]:py-1",
               variant === "letter" && "px-6 py-8",
               variant === "field" && "rounded-md border px-3 py-2.5 text-sm",
-              constrainHeight ? "overflow-y-auto" : "overflow-visible",
+              fill && "min-h-full",
+              !fill && (constrainHeight ? "overflow-y-auto" : "overflow-visible"),
             )}
             aria-label="Email body editor"
             aria-placeholder={placeholder}
-            style={{ minHeight, maxHeight }}
+            style={fill ? undefined : { minHeight, maxHeight }}
             onInput={() => {
               saveSelection()
               emitChange()
@@ -690,10 +816,12 @@ export function RichTextEditor({
             onMouseUp={() => {
               saveSelection()
               syncActiveFontFromSelection()
+              syncFormats()
             }}
             onKeyUp={() => {
               saveSelection()
               syncActiveFontFromSelection()
+              syncFormats()
             }}
           />
           {showPlaceholder && (
@@ -713,9 +841,10 @@ export function RichTextEditor({
         <Textarea
           className={cn(
             "max-h-none bg-card font-mono text-xs dark:bg-card",
-            constrainHeight ? "field-sizing-fixed resize-none overflow-y-auto" : "field-sizing-content resize-y",
+            fill && "min-h-0 flex-1 resize-none overflow-y-auto",
+            !fill && (constrainHeight ? "field-sizing-fixed resize-none overflow-y-auto" : "field-sizing-content resize-y"),
           )}
-          style={{ minHeight, maxHeight, height: constrainHeight ? maxHeight : undefined }}
+          style={fill ? undefined : { minHeight, maxHeight, height: constrainHeight ? maxHeight : undefined }}
           value={currentHtmlSource}
           onChange={(e) => handleHtmlChange(e.target.value)}
           placeholder={"<p>Write raw HTML here...</p>"}

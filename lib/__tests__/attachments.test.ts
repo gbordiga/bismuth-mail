@@ -1,22 +1,29 @@
 import { describe, expect, it } from "vitest"
 import {
-  collectMailAttachments,
+  collectDocumentAttachments,
   formatFileSize,
   imageContentId,
-  listCampaignAttachments,
+  listDocumentAttachments,
   MAX_CAMPAIGN_ATTACHMENTS,
-  mergeCampaignBlocks,
   parseDataUrl,
   sanitizeFilename,
-  splitCampaignBlocks,
 } from "@/lib/attachments"
-import type { EditorBlock } from "@/lib/email-builder"
+import { serializeEmailBody } from "@/lib/email-serialize"
+import { contentWith, fileAttachment, textNode, TINY_PNG } from "@/lib/__tests__/email-fixtures"
+import type { ImageNode } from "@/lib/email-document"
 
-const TINY_PNG =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-
-function block(overrides: Partial<EditorBlock> & { type: EditorBlock["type"] }): EditorBlock {
-  return { id: "1", content: "", props: {}, ...overrides }
+function imageNode(id: string, src = TINY_PNG, filename?: string, size?: number): ImageNode {
+  return {
+    id,
+    type: "image",
+    attrs: {
+      src,
+      alt: "",
+      align: "center",
+      ...(filename ? { filename } : {}),
+      ...(size != null ? { size } : {}),
+    },
+  }
 }
 
 describe("parseDataUrl", () => {
@@ -50,23 +57,14 @@ describe("formatFileSize", () => {
   })
 })
 
-describe("collectMailAttachments", () => {
-  it("turns uploaded images into CID parts and files into regular attachments", () => {
-    const attachments = collectMailAttachments([
-      block({
-        id: "hero",
-        type: "image",
-        content: TINY_PNG,
-        props: { filename: "logo.png" },
-      }),
-      block({
-        id: "doc",
-        type: "attachment",
-        content: "data:application/pdf;base64,JVBERi0=",
-        props: { filename: "brief.pdf", mimeType: "application/pdf" },
-      }),
-      block({ type: "image", content: "https://example.com/remote.png" }),
-    ])
+describe("collectDocumentAttachments", () => {
+  it("turns inline images into CID parts and stored files into regular attachments", () => {
+    const attachments = collectDocumentAttachments(
+      contentWith(
+        [imageNode("hero", TINY_PNG, "logo.png"), imageNode("remote", "https://example.com/remote.png")],
+        [fileAttachment()],
+      ),
+    )
 
     expect(attachments).toEqual([
       {
@@ -87,104 +85,98 @@ describe("collectMailAttachments", () => {
 
   it("does not count inline images toward the file attachment cap", () => {
     const images = Array.from({ length: MAX_CAMPAIGN_ATTACHMENTS }, (_, index) =>
-      block({
-        id: `img-${index}`,
-        type: "image",
-        content: TINY_PNG,
-        props: { filename: `image-${index}.png` },
-      }),
+      imageNode(`img-${index}`, TINY_PNG, `image-${index}.png`),
     )
     const files = [
-      block({
-        id: "doc",
-        type: "attachment",
-        content: "data:application/pdf;base64,JVBERi0=",
-        props: { filename: "brief.pdf", mimeType: "application/pdf" },
-      }),
-      block({
-        id: "notes",
-        type: "attachment",
-        content: "data:text/plain;base64,YQ==",
-        props: { filename: "notes.txt", mimeType: "text/plain" },
-      }),
+      fileAttachment({ id: "doc", filename: "brief.pdf" }),
+      fileAttachment({ id: "notes", filename: "notes.txt", mimeType: "text/plain", dataUrl: "data:text/plain;base64,YQ==" }),
     ]
 
-    const attachments = collectMailAttachments([...images, ...files])
+    const attachments = collectDocumentAttachments(contentWith(images, files))
 
     expect(attachments.filter((item) => item.cid).length).toBe(MAX_CAMPAIGN_ATTACHMENTS)
-    expect(attachments.filter((item) => !item.cid).map((item) => item.filename)).toEqual([
-      "brief.pdf",
-      "notes.txt",
-    ])
+    expect(attachments.filter((item) => !item.cid).map((item) => item.filename)).toEqual(["brief.pdf", "notes.txt"])
   })
 
-  it("still caps file attachments independently of images", () => {
+  it("caps stored files independently of inline images", () => {
     const files = Array.from({ length: MAX_CAMPAIGN_ATTACHMENTS + 1 }, (_, index) =>
-      block({
-        id: `file-${index}`,
-        type: "attachment",
-        content: "data:text/plain;base64,YQ==",
-        props: { filename: `file-${index}.txt`, mimeType: "text/plain" },
-      }),
+      fileAttachment({ id: `file-${index}`, filename: `file-${index}.txt`, mimeType: "text/plain", dataUrl: "data:text/plain;base64,YQ==" }),
     )
 
-    const attachments = collectMailAttachments([
-      block({ id: "hero", type: "image", content: TINY_PNG, props: { filename: "logo.png" } }),
-      ...files,
-    ])
+    const attachments = collectDocumentAttachments(contentWith([imageNode("hero", TINY_PNG, "logo.png")], files))
 
     expect(attachments.filter((item) => item.cid)).toHaveLength(1)
     expect(attachments.filter((item) => !item.cid)).toHaveLength(MAX_CAMPAIGN_ATTACHMENTS)
   })
-})
 
-describe("splitCampaignBlocks", () => {
-  it("keeps body blocks separate from file attachments", () => {
-    const text = block({ id: "t", type: "text", content: "<p>Hi</p>" })
-    const file = block({ id: "a", type: "attachment", content: "data:text/plain;base64,YQ==" })
-    const image = block({ id: "i", type: "image", content: TINY_PNG })
-    const mixed = [text, file, image]
+  it("finds images nested inside a column", () => {
+    const content = contentWith([
+      {
+        id: "row",
+        type: "row",
+        attrs: {},
+        content: [{ id: "col", type: "column", attrs: { width: 100 }, content: [imageNode("nested", TINY_PNG, "in-column.png")] }],
+      },
+    ])
+    expect(collectDocumentAttachments(content)).toEqual([
+      {
+        filename: "in-column.png",
+        content: TINY_PNG.slice("data:image/png;base64,".length),
+        encoding: "base64",
+        contentType: "image/png",
+        cid: imageContentId("nested"),
+      },
+    ])
+  })
 
-    expect(splitCampaignBlocks(mixed)).toEqual({
-      content: [text, image],
-      attachments: [file],
-    })
-    expect(mergeCampaignBlocks([text, image], [file])).toEqual([text, image, file])
+  it("derives the cid and the body reference from the same node id", () => {
+    // The two derivations must agree by construction: this is the invariant that makes an
+    // uploaded picture actually appear in the delivered email.
+    const content = contentWith([imageNode("hero", TINY_PNG, "logo.png")])
+    const attachments = collectDocumentAttachments(content)
+    const html = serializeEmailBody(content.document, { cidMode: true }).html
+
+    expect(attachments).toHaveLength(1)
+    expect(attachments[0].cid).toBe("img-hero")
+    expect(html).toContain('src="cid:img-hero"')
   })
 })
 
-describe("listCampaignAttachments", () => {
-  it("summarizes uploaded images and file attachments", () => {
+describe("listDocumentAttachments", () => {
+  it("summarizes inline images and stored files for the paperclip list", () => {
     expect(
-      listCampaignAttachments([
-        block({ type: "image", content: TINY_PNG, props: { filename: "logo.png", size: "2048" } }),
-        block({ type: "attachment", content: "data:text/plain;base64,YQ==", props: { filename: "notes.txt", size: "1" } }),
-        block({ type: "image", content: "https://example.com/a.png" }),
-      ]),
+      listDocumentAttachments(
+        contentWith(
+          [imageNode("hero", TINY_PNG, "logo.png", 2048), imageNode("remote", "https://example.com/a.png")],
+          [fileAttachment({ id: "notes", filename: "notes.txt", size: 1, dataUrl: "data:text/plain;base64,YQ==" })],
+        ),
+      ),
     ).toEqual([
       { filename: "logo.png", sizeLabel: "2.0 KB", inline: true },
       { filename: "notes.txt", sizeLabel: "1 B", inline: false },
     ])
   })
 
-  it("includes images nested in a columns block", () => {
-    const columns = block({
-      id: "cols",
-      type: "columns",
-      content: JSON.stringify({
-        left: [{ id: "hero", type: "image", content: TINY_PNG, props: { filename: "logo.png", size: "128" } }],
-        right: [{ id: "t", type: "text", content: "<p>Hi</p>", props: {} }],
-      }),
-    })
-    expect(collectMailAttachments([columns])).toEqual([
+  it("includes images nested in a column", () => {
+    const content = contentWith([
       {
-        filename: "logo.png",
-        content: TINY_PNG.slice("data:image/png;base64,".length),
-        encoding: "base64",
-        contentType: "image/png",
-        cid: imageContentId("hero"),
+        id: "row",
+        type: "row",
+        attrs: {},
+        content: [
+          {
+            id: "col",
+            type: "column",
+            attrs: { width: 100 },
+            content: [imageNode("hero", TINY_PNG, "logo.png", 128), textNode("t", "Hi")],
+          },
+        ],
       },
     ])
-    expect(listCampaignAttachments([columns])).toEqual([{ filename: "logo.png", sizeLabel: "128 B", inline: true }])
+    expect(listDocumentAttachments(content)).toEqual([{ filename: "logo.png", sizeLabel: "128 B", inline: true }])
+  })
+
+  it("lists nothing for a document with no files", () => {
+    expect(listDocumentAttachments(contentWith([textNode("t", "Hi")]))).toEqual([])
   })
 })
