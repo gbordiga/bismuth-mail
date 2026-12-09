@@ -11,15 +11,6 @@
   --font-fraunces: "Fraunces Variable", "Fraunces", serif;
   --font-plex-sans: "IBM Plex Sans", sans-serif;
   --font-plex-mono: "IBM Plex Mono", ui-monospace, monospace;
-  --font-editor-inter: "Inter Variable", "Inter", system-ui, sans-serif;
-  --font-editor-dm-sans: "DM Sans Variable", "DM Sans", system-ui, sans-serif;
-  --font-editor-outfit: "Outfit Variable", "Outfit", system-ui, sans-serif;
-  --font-editor-space-grotesk: "Space Grotesk Variable", "Space Grotesk", system-ui, sans-serif;
-  --font-editor-source-serif: "Source Serif 4 Variable", "Source Serif 4", Georgia, serif;
-  --font-editor-lora: "Lora Variable", "Lora", Georgia, serif;
-  --font-editor-literata: "Literata Variable", "Literata", Georgia, serif;
-  --font-editor-jetbrains: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
-  --font-editor-source-code: "Source Code Pro", ui-monospace, monospace;
   --background: #ffffff;
   --foreground: #1c1917;
   --card: #ffffff;
@@ -304,7 +295,7 @@
   }
 
   .letter-editor {
-    font-family: var(--font-plex-sans), "IBM Plex Sans", system-ui, sans-serif;
+    font-family: Arial, Helvetica, sans-serif;
     font-size: 16px;
     line-height: 1.6;
     color: #18181b;
@@ -321,9 +312,11 @@
   }
 
   .letter-editor img {
+    display: inline-block;
     max-width: 100%;
     height: auto;
     cursor: nwse-resize;
+    vertical-align: bottom;
   }
 
   .letter-editor h1 {

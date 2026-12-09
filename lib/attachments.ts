@@ -1,8 +1,13 @@
 import { walkLeaves, type StoredContent } from "@/lib/email-document"
+import { ATTACHMENT_TOTAL_MAX_BASE64_BYTES } from "@/lib/email-limits"
 
-export { IMAGE_MAX_BYTES, ALLOWED_IMAGE_TYPES, isAllowedImageMime } from "@/lib/email-limits"
+export {
+  IMAGE_MAX_BYTES,
+  ALLOWED_IMAGE_TYPES,
+  ATTACHMENT_TOTAL_MAX_BASE64_BYTES,
+  isAllowedImageMime,
+} from "@/lib/email-limits"
 
-export const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024
 export const MAX_CAMPAIGN_ATTACHMENTS = 20
 
 /**
@@ -141,8 +146,7 @@ export function listDocumentAttachments(content: StoredContent): AttachmentSumma
   return items
 }
 
-/** Resend caps the base64 `content` of every file together at 25 MB, and the whole email at 40 MB. */
-export const ATTACHMENT_TOTAL_MAX_BASE64_BYTES = 25 * 1024 * 1024
+/** Resend caps the whole email, body included, at 40 MB. */
 export const EMAIL_TOTAL_MAX_ENCODED_BYTES = 40 * 1024 * 1024
 
 export interface AttachmentBudget {

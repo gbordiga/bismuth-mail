@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
-import { formatFileSize, IMAGE_MAX_BYTES, isAllowedImageMime } from "@/lib/attachments"
+import { ATTACHMENT_TOTAL_MAX_BASE64_BYTES, formatFileSize, IMAGE_MAX_BYTES, isAllowedImageMime } from "@/lib/attachments"
 import { EDITOR_FONTS, editorFontFace, emailFontFamily, matchEditorFont } from "@/lib/editor-fonts"
 import {
   canonicalDocument,
@@ -65,13 +65,10 @@ function imageAlign(raw: string | null | undefined): Align | undefined {
   return undefined
 }
 
-function imageStyle(widthPx: number | undefined, align: Align | undefined): string {
-  const parts: string[] = []
+function imageStyle(widthPx: number | undefined): string {
+  const parts = ["display: inline-block", "max-width: 100%", "height: auto", "vertical-align: bottom"]
   if (widthPx) parts.push(`width: ${Math.round(widthPx)}px`)
-  if (align === "center") parts.push("display: block", "margin-left: auto", "margin-right: auto")
-  else if (align === "right") parts.push("display: block", "margin-left: auto", "margin-right: 0")
-  else if (align === "left") parts.push("display: block", "margin-left: 0", "margin-right: auto")
-  return parts.length > 0 ? ` style="${escapeAttr(parts.join("; "))}"` : ""
+  return ` style="${escapeAttr(parts.join("; "))}"`
 }
 
 function imageTag(
@@ -84,7 +81,7 @@ function imageTag(
   align: Align | undefined,
 ): string {
   const placed = align ? ` data-align="${align}"` : ""
-  return `<img data-inline-id="${escapeAttr(id)}" src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" data-filename="${escapeAttr(filename ?? "")}" data-size="${size ?? ""}"${placed}${imageStyle(widthPx, align)} />`
+  return `<img data-inline-id="${escapeAttr(id)}" src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" data-filename="${escapeAttr(filename ?? "")}" data-size="${size ?? ""}"${placed}${imageStyle(widthPx)} />`
 }
 
 function escapeAttr(value: string): string {
@@ -421,6 +418,7 @@ export interface EmailEditorProps {
 
 export function EmailEditor({ document, onChange, mergeFields = [], signatureHtml = "", readOnly = false }: EmailEditorProps) {
   const rootRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const rangeRef = useRef<Range | null>(null)
   const imageRef = useRef<HTMLImageElement | null>(null)
@@ -432,6 +430,7 @@ export function EmailEditor({ document, onChange, mergeFields = [], signatureHtm
   const [linkOpen, setLinkOpen] = useState(false)
   const [linkHref, setLinkHref] = useState("https://")
   const [buttonHref, setButtonHref] = useState<string | null>(null)
+  const [buttonBubble, setButtonBubble] = useState<{ top: number; left: number } | null>(null)
   const [block, setBlock] = useState<"p" | "h1" | "h2" | "h3">("p")
   const [marks, setMarks] = useState({ bold: false, italic: false, underline: false, strike: false })
   const [align, setAlign] = useState<Align>("left")
@@ -521,6 +520,8 @@ export function EmailEditor({ document, onChange, mergeFields = [], signatureHtm
       if (!(target instanceof HTMLImageElement) || !root.contains(target)) return
       event.preventDefault()
       imageRef.current = target
+      const placed = imageAlign(target.getAttribute("data-align")) ?? readAlign(target.parentElement instanceof HTMLElement ? target.parentElement : target)
+      if (placed) setAlign(placed)
       drag = { img: target, startX: event.clientX, startWidth: target.getBoundingClientRect().width }
     }
     const move = (event: PointerEvent) => {
@@ -564,9 +565,8 @@ export function EmailEditor({ document, onChange, mergeFields = [], signatureHtm
     const img = imageRef.current
     if (root && img && root.contains(img)) {
       img.setAttribute("data-align", align)
-      img.style.display = "block"
-      img.style.marginLeft = align === "center" || align === "right" ? "auto" : "0"
-      img.style.marginRight = align === "center" || align === "left" ? "auto" : "0"
+      const block = img.parentElement
+      if (block && block !== root && root.contains(block)) block.style.textAlign = align
       publish(root)
       return
     }
@@ -615,7 +615,7 @@ export function EmailEditor({ document, onChange, mergeFields = [], signatureHtm
       return
     }
     if (file.size > IMAGE_MAX_BYTES) {
-      toast.error(`Images must be ${formatFileSize(IMAGE_MAX_BYTES)} or smaller`)
+      toast.error(`Images must fit in the ${formatFileSize(ATTACHMENT_TOTAL_MAX_BASE64_BYTES)} attachment limit`)
       return
     }
     try {
@@ -639,6 +639,32 @@ export function EmailEditor({ document, onChange, mergeFields = [], signatureHtm
     setButtonHref(href)
     publish(root)
   }
+
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current
+    const root = rootRef.current
+    const id = buttonIdRef.current
+    if (buttonHref == null || !scroll || !root || !id) {
+      setButtonBubble(null)
+      return
+    }
+    const button = root.querySelector(`[data-node-id="${CSS.escape(id)}"]`)
+    if (!(button instanceof HTMLElement)) {
+      setButtonBubble(null)
+      return
+    }
+    const place = () => {
+      const box = button.getBoundingClientRect()
+      const frame = scroll.getBoundingClientRect()
+      setButtonBubble({
+        top: box.bottom - frame.top + scroll.scrollTop + 8,
+        left: Math.min(Math.max(8, box.left - frame.left), scroll.clientWidth - 280),
+      })
+    }
+    place()
+    scroll.addEventListener("scroll", place)
+    return () => scroll.removeEventListener("scroll", place)
+  }, [buttonHref, document])
 
   useEffect(() => {
     if (buttonHref == null || !focusButtonUrl.current) return
@@ -780,80 +806,86 @@ export function EmailEditor({ document, onChange, mergeFields = [], signatureHtm
           </div>
         </div>
       )}
-      {!readOnly && (linkOpen || buttonHref != null) && (
+      {!readOnly && linkOpen && (
         <form
           className="flex shrink-0 flex-wrap items-center gap-3 border-b bg-white px-3 py-2"
           onSubmit={(event) => {
             event.preventDefault()
-            if (linkOpen) applyLink(linkHref)
-            else buttonUrlRef.current?.blur()
+            applyLink(linkHref)
           }}
         >
-          {linkOpen && (
-            <label className="flex min-w-52 flex-1 items-center gap-2">
-              <span className="shrink-0 text-xs text-muted-foreground">Link</span>
-              <Input
-                value={linkHref}
-                onChange={(event) => setLinkHref(event.target.value)}
-                aria-label="Link URL"
-                placeholder="https://example.com"
-                className="h-8"
-                autoFocus
-              />
-            </label>
-          )}
-          {buttonHref != null && (
-            <label className="flex min-w-52 flex-1 items-center gap-2">
-              <span className="shrink-0 text-xs text-muted-foreground">Button</span>
-              <Input
-                ref={buttonUrlRef}
-                id="button-url"
-                value={buttonHref}
-                placeholder="https://example.com"
-                onChange={(event) => updateButtonHref(event.target.value)}
-                aria-label="Button link"
-                className="h-8"
-              />
-            </label>
-          )}
+          <label className="flex min-w-52 flex-1 items-center gap-2">
+            <span className="shrink-0 text-xs text-muted-foreground">Link</span>
+            <Input
+              value={linkHref}
+              onChange={(event) => setLinkHref(event.target.value)}
+              aria-label="Link URL"
+              placeholder="https://example.com"
+              className="h-8"
+              autoFocus
+            />
+          </label>
         </form>
       )}
-      <div className="relative min-h-0 flex-1 overflow-y-auto bg-white px-8 py-6">
-        {empty && !readOnly && (
-          <span className="pointer-events-none absolute top-6 left-8 text-muted-foreground">Write the message</span>
+      <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto bg-[#f4f4f5] px-4 py-6">
+        {buttonBubble && buttonHref != null && (
+          <form
+            className="absolute z-20 flex w-64 items-center gap-2 rounded-full border bg-white px-3 py-1.5 shadow-lg"
+            style={{ top: buttonBubble.top, left: buttonBubble.left }}
+            onSubmit={(event) => {
+              event.preventDefault()
+              buttonUrlRef.current?.blur()
+            }}
+          >
+            <Input
+              ref={buttonUrlRef}
+              id="button-url"
+              value={buttonHref}
+              placeholder="https://example.com"
+              onChange={(event) => updateButtonHref(event.target.value)}
+              aria-label="Button link"
+              className="h-7 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
+            />
+          </form>
         )}
-        <div
-          ref={rootRef}
-          contentEditable={!readOnly}
-          role="textbox"
-          aria-label="Email body"
-          aria-multiline="true"
-          spellCheck
-          className={cn(
-            "letter-editor relative min-h-48 caret-foreground outline-none selection:bg-primary/15",
-            "[&_a]:underline [&_a]:underline-offset-2 [&_a[data-email-button]]:no-underline",
-            "[&_h1]:text-3xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:text-xl [&_h3]:font-semibold",
-            "[&_img]:my-2 [&_img]:max-w-full [&_hr]:my-4 [&_hr]:border-border",
-          )}
-          onInput={(event) => publish(event.currentTarget)}
-          onBlur={(event) => publish(event.currentTarget)}
-          onPaste={(event) => {
-            event.preventDefault()
-            const text = event.clipboardData.getData("text/plain")
-            command("insertText", text)
-          }}
-        />
-        {signatureHtml ? (
-          <div className="mt-8 border-t pt-4">
-            <p className="mb-2 text-xs text-muted-foreground">Signature</p>
+        <div className="mx-auto max-w-[600px] bg-white">
+          <div className="relative px-6 py-8">
+            {empty && !readOnly && (
+              <span className="pointer-events-none absolute top-8 left-6 text-muted-foreground">Write the message</span>
+            )}
             <div
-              className="letter-editor"
-              contentEditable={false}
-              aria-readonly="true"
-              dangerouslySetInnerHTML={{ __html: signatureHtml }}
+              ref={rootRef}
+              contentEditable={!readOnly}
+              role="textbox"
+              aria-label="Email body"
+              aria-multiline="true"
+              spellCheck
+              className={cn(
+                "letter-editor relative min-h-48 caret-foreground outline-none selection:bg-primary/15",
+                "[&_a]:text-[#3b82f6] [&_a]:underline [&_a[data-email-button]]:no-underline",
+                "[&_h1]:text-[2rem] [&_h1]:font-semibold [&_h2]:text-2xl [&_h2]:font-semibold [&_h3]:text-xl [&_h3]:font-semibold",
+                "[&_hr]:my-4 [&_hr]:border-neutral-200",
+              )}
+              onInput={(event) => publish(event.currentTarget)}
+              onBlur={(event) => publish(event.currentTarget)}
+              onPaste={(event) => {
+                event.preventDefault()
+                const text = event.clipboardData.getData("text/plain")
+                command("insertText", text)
+              }}
             />
           </div>
-        ) : null}
+          {signatureHtml ? (
+            <div className="border-t border-[#e5e7eb] px-6 py-4">
+              <div
+                className="letter-editor"
+                contentEditable={false}
+                aria-readonly="true"
+                dangerouslySetInnerHTML={{ __html: signatureHtml }}
+              />
+            </div>
+          ) : null}
+        </div>
       </div>
       <input
         ref={fileRef}
@@ -871,8 +903,59 @@ export function EmailEditor({ document, onChange, mergeFields = [], signatureHtm
   )
 }
 
-const TEXT_COLORS = ["#18181b", "#dc2626", "#ea580c", "#ca8a04", "#16a34a", "#2563eb", "#7c3aed", "#db2777"]
-const HIGHLIGHT_COLORS = ["#fef08a", "#bbf7d0", "#bfdbfe", "#fecaca", "#e9d5ff", "#fed7aa", "#e7e5e4"]
+const TEXT_COLORS = palette([
+  "#18181b", "#3f3f46", "#71717a", "#a1a1aa",
+  "#7f1d1d", "#dc2626", "#be123c", "#db2777",
+  "#ea580c", "#ca8a04", "#a16207", "#78350f",
+  "#65a30d", "#16a34a", "#0f766e",
+  "#0284c7", "#2563eb", "#4338ca", "#7c3aed", "#9333ea",
+])
+const HIGHLIGHT_COLORS = palette([
+  "#e7e5e4",
+  "#fecaca", "#fda4af", "#fbcfe8", "#f5d0fe",
+  "#fed7aa", "#fde68a", "#fef08a", "#fef9c3", "#d9f99d",
+  "#bbf7d0", "#a7f3d0", "#a5f3fc", "#bfdbfe", "#ddd6fe", "#e9d5ff",
+])
+
+function hexColor(raw: string): string {
+  const color = raw.trim().toLowerCase()
+  if (/^#[0-9a-f]{6}$/.test(color)) return color
+  if (/^#[0-9a-f]{3}$/.test(color)) return `#${color[1]}${color[1]}${color[2]}${color[2]}${color[3]}${color[3]}`
+  const rgb = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/.exec(color)
+  if (!rgb) return "#18181b"
+  return `#${rgb.slice(1).map((channel) => Number(channel).toString(16).padStart(2, "0")).join("")}`
+}
+
+/** Grays first, then by hue. Drops duplicates. */
+function palette(colors: string[]): string[] {
+  const unique = [...new Set(colors.map(hexColor))]
+  return unique.sort((left, right) => {
+    const a = colorOrder(left)
+    const b = colorOrder(right)
+    return a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+  })
+}
+
+function colorOrder(hex: string): [number, number, number] {
+  const value = Number.parseInt(hex.slice(1), 16)
+  const r = (value >> 16) / 255
+  const g = ((value >> 8) & 255) / 255
+  const b = (value & 255) / 255
+  const max = Math.max(r, g, b)
+  const min = Math.min(r, g, b)
+  const lightness = (max + min) / 2
+  const delta = max - min
+  if (delta === 0) return [-1, lightness, 0]
+  const saturation = delta / (1 - Math.abs(2 * lightness - 1))
+  let hue = 0
+  if (max === r) hue = ((g - b) / delta) % 6
+  else if (max === g) hue = (b - r) / delta + 2
+  else hue = (r - g) / delta + 4
+  hue *= 60
+  if (hue < 0) hue += 360
+  if (saturation < 0.12) return [-1, lightness, saturation]
+  return [hue, lightness, saturation]
+}
 
 function ColorMenu({
   label,
@@ -887,8 +970,26 @@ function ColorMenu({
   colors: string[]
   onPick: (color: string) => void
 }) {
+  const current = hexColor(swatch)
+  const known = new Set(colors)
+  const picking = useRef(false)
+  const [draft, setDraft] = useState(current)
+  const [custom, setCustom] = useState<string[]>([])
+  useEffect(() => {
+    if (!picking.current) setDraft(current)
+  }, [current])
+  function pick(color: string, remember: boolean) {
+    const hex = hexColor(color)
+    setDraft(hex)
+    onPick(hex)
+    if (!remember || known.has(hex)) return
+    setCustom((previous) => [hex, ...previous.filter((item) => item !== hex)].slice(0, 8))
+  }
+  function keepOpen(event: { preventDefault: () => void }) {
+    if (picking.current) event.preventDefault()
+  }
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
@@ -902,21 +1003,97 @@ function ColorMenu({
           <span className="h-0.5 w-3.5 rounded-full" style={{ backgroundColor: swatch }} />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-auto p-2">
-        <div className="grid grid-cols-4 gap-1">
-          {colors.map((color) => (
-            <DropdownMenuItem
-              key={color}
-              aria-label={color}
-              className="size-6 rounded-sm border p-0"
-              style={{ backgroundColor: color }}
-              onMouseDown={(event) => event.preventDefault()}
-              onSelect={() => onPick(color)}
+      <DropdownMenuContent
+        align="start"
+        className="w-[15.5rem] p-2"
+        onCloseAutoFocus={(event) => event.preventDefault()}
+        onInteractOutside={keepOpen}
+        onFocusOutside={keepOpen}
+        onPointerDownOutside={keepOpen}
+      >
+        <Swatches colors={colors} current={current} onPick={(color) => pick(color, false)} />
+        <form
+          className="mt-2 space-y-2 border-t pt-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            picking.current = false
+            pick(draft, true)
+          }}
+        >
+          <p className="px-0.5 text-xs text-muted-foreground">Custom</p>
+          <div className="flex items-center gap-2">
+            <input
+              type="color"
+              aria-label={`${label} picker`}
+              value={/^#[0-9a-f]{6}$/i.test(draft) ? draft : current}
+              className="h-8 w-10 shrink-0 cursor-pointer rounded-md border bg-transparent p-0.5"
+              onPointerDown={() => {
+                picking.current = true
+              }}
+              onInput={(event) => setDraft(event.currentTarget.value)}
+              onChange={(event) => setDraft(event.currentTarget.value)}
             />
-          ))}
-        </div>
+            <Input
+              value={draft}
+              aria-label={`${label} hex`}
+              spellCheck={false}
+              className="h-8 font-mono text-xs"
+              onMouseDown={(event) => event.stopPropagation()}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => event.stopPropagation()}
+            />
+            <Button type="submit" size="sm" className="h-8 px-2" onMouseDown={(event) => event.preventDefault()}>
+              Apply
+            </Button>
+          </div>
+          {custom.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {custom.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  aria-label={color}
+                  aria-pressed={color === current}
+                  className={cn("size-6 rounded-sm border", color === current && "ring-2 ring-foreground ring-offset-1")}
+                  style={{ backgroundColor: color }}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => pick(color, false)}
+                />
+              ))}
+            </div>
+          )}
+        </form>
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+function Swatches({
+  colors,
+  current,
+  onPick,
+}: {
+  colors: string[]
+  current: string
+  onPick: (color: string) => void
+}) {
+  return (
+    <div className="grid grid-cols-8 gap-1">
+      {colors.map((color) => {
+        const selected = color === current
+        return (
+          <DropdownMenuItem
+            key={color}
+            aria-label={color}
+            aria-checked={selected}
+            className={cn("size-6 rounded-sm border p-0", selected && "ring-2 ring-foreground ring-offset-1")}
+            style={{ backgroundColor: color }}
+            onMouseDown={(event) => event.preventDefault()}
+            onSelect={() => onPick(color)}
+          />
+        )
+      })}
+    </div>
   )
 }
 

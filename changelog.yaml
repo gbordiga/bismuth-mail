@@ -1,4 +1,23 @@
 versions:
+  - version: 0.11.0
+    date: 2026-12-09
+    changes:
+      - type: added
+        items:
+          - Composer fonts are the email-safe set (Arial, Helvetica, Verdana, Tahoma, Trebuchet MS, Georgia, Times New Roman, Courier New)
+          - A custom color can be applied once, and confirmed colors stay under the palette
+          - The button URL opens in a bubble under the button
+          - Each contact can be set to Suspended by hand or as a bounce, and the reason is stored on the suppression list
+          - Dev builds load a sample list, campaign, and sender when Example readers is missing
+      - type: changed
+        items:
+          - The compose canvas uses the same 600px column, type, and image alignment as the sent HTML
+          - Uploads share one 25 MB encoded budget. There is no separate per-file cap
+          - GitHub Releases are published, not left as drafts
+          - The contact state formerly labelled Cleaned is shown as Suspended
+      - type: fixed
+        items:
+          - Centering an image follows the block alignment used in the email
   - version: 0.10.0
     date: 2026-12-09
     changes:

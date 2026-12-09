@@ -329,6 +329,7 @@ describe("buildEmailShell", () => {
     const html = buildEmailShell("<p>Body</p>", options)
     expect(html).toContain(".email-wrapper { max-width: 600px;")
     expect(html).toContain("To unsubscribe, <a href=\"mailto:unsub@test.com\">")
-    expect(html).toContain("IBM Plex Sans")
+    expect(html).toContain("Arial, Helvetica, sans-serif")
+    expect(html).not.toContain("fonts.googleapis.com")
   })
 })

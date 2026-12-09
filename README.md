@@ -2,13 +2,24 @@
 
 Desktop email campaign app. Configure delivery (SMTP or Resend), manage lists, compose in the document editor, and send from this computer — data stays in IndexedDB.
 
-**Version:** 0.10.0
+**Version:** 0.11.0 · [All releases](https://github.com/gbordiga/bismuth-mail/releases)
 
 ![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron)
 ![React](https://img.shields.io/badge/React-19-61dafb?logo=react)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06b6d4?logo=tailwindcss)
 ![License](https://img.shields.io/badge/License-MIT-green)
+
+## Download
+
+Installers for [0.11.0](https://github.com/gbordiga/bismuth-mail/releases/tag/v0.11.0). The [latest release](https://github.com/gbordiga/bismuth-mail/releases/latest) is the one the app updates from.
+
+| Platform | Install |
+| --- | --- |
+| Windows | [Setup (x64)](https://github.com/gbordiga/bismuth-mail/releases/download/v0.11.0/Bismuth-Mail-Setup-0.11.0.exe) · [portable exe](https://github.com/gbordiga/bismuth-mail/releases/download/v0.11.0/Bismuth-Mail-0.11.0.exe) |
+| macOS Apple silicon | [dmg](https://github.com/gbordiga/bismuth-mail/releases/download/v0.11.0/Bismuth-Mail-0.11.0-arm64.dmg) · [zip](https://github.com/gbordiga/bismuth-mail/releases/download/v0.11.0/Bismuth-Mail-0.11.0-arm64-mac.zip) |
+| macOS Intel | [dmg](https://github.com/gbordiga/bismuth-mail/releases/download/v0.11.0/Bismuth-Mail-0.11.0.dmg) · [zip](https://github.com/gbordiga/bismuth-mail/releases/download/v0.11.0/Bismuth-Mail-0.11.0-mac.zip) |
+| Linux | [AppImage](https://github.com/gbordiga/bismuth-mail/releases/download/v0.11.0/Bismuth-Mail-0.11.0.AppImage) · [deb (amd64)](https://github.com/gbordiga/bismuth-mail/releases/download/v0.11.0/bismuth-mail_0.11.0_amd64.deb) |
 
 ## Features
 
@@ -35,7 +46,7 @@ Desktop email campaign app. Configure delivery (SMTP or Resend), manage lists, c
 | ---------- | ---------- |
 | App        | [Electron](https://www.electronjs.org/) + [Vite](https://vite.dev/) |
 | UI         | [React 19](https://react.dev/), [Radix UI](https://www.radix-ui.com/), [Tailwind CSS 4](https://tailwindcss.com/), [shadcn/ui](https://ui.shadcn.com/) |
-| Storage    | [Dexie](https://dexie.org/) (IndexedDB), schema v13 |
+| Storage    | [Dexie](https://dexie.org/) (IndexedDB), schema v14 |
 | Email      | [Nodemailer](https://nodemailer.com/) (SMTP) · Resend HTTP API (batch, or single when a message carries files) |
 | Validation | [Zod](https://zod.dev/) |
 | Tests      | [Vitest](https://vitest.dev/) |
@@ -62,7 +73,7 @@ pnpm lint && pnpm test && pnpm build
 pnpm dist:linux    # or dist:win / dist:mac
 ```
 
-Installers are published as draft GitHub Releases when a `v*` tag is pushed. Resend connects in the system browser via a local callback, or you can paste an API key. No environment variables are required.
+A `v*` tag builds the installers on GitHub Actions and publishes the release. Resend connects in the system browser via a local callback, or you can paste an API key. No environment variables are required.
 
 ## How It Works
 

@@ -22,7 +22,7 @@ export const CONTACT_STATUS_LABELS: Record<ContactStatus, string> = {
   subscribed: "Subscribed",
   pending: "Pending",
   unsubscribed: "Unsubscribed",
-  cleaned: "Cleaned",
+  cleaned: "Suspended",
   archived: "Archived",
 }
 
@@ -35,7 +35,7 @@ export const CONTACT_STATUS_HINTS: Record<ContactStatus, string> = {
   subscribed: "Receives campaigns.",
   pending: "Imported as unconfirmed. Not locally confirmable — mark it subscribed by hand once you have the opt-in.",
   unsubscribed: "Asked to stop. Also on the global suppression list.",
-  cleaned: "Hard bounce. Also on the global suppression list.",
+  cleaned: "Not mailed. The reason is stored on the suppression list.",
   archived: "Shelved. Not mailed, but still reachable if restored.",
 }
 

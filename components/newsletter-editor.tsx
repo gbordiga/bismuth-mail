@@ -58,7 +58,6 @@ import {
 } from "@/lib/html-template"
 import { isSendableContact } from "@/lib/contact-status"
 import {
-  ATTACHMENT_MAX_BYTES,
   ATTACHMENT_TOTAL_MAX_BASE64_BYTES,
   MAX_CAMPAIGN_ATTACHMENTS,
   attachmentProblems,
@@ -431,10 +430,6 @@ function CampaignAttachments({
       toast.error("That file is empty")
       return
     }
-    if (file.size > ATTACHMENT_MAX_BYTES) {
-      toast.error(`Attachments must be ${formatFileSize(ATTACHMENT_MAX_BYTES)} or smaller`)
-      return
-    }
     // Providers refuse to carry executables and scripts, and reject the whole message when one
     // is attached. Catching it here is cheaper than losing the campaign at send time.
     if (isBlockedAttachment(file.name)) {
@@ -481,7 +476,7 @@ function CampaignAttachments({
       />
       {attachments.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          None · up to {MAX_CAMPAIGN_ATTACHMENTS} files, {formatFileSize(ATTACHMENT_MAX_BYTES)} each
+          None · up to {MAX_CAMPAIGN_ATTACHMENTS} files, {formatFileSize(ATTACHMENT_TOTAL_MAX_BASE64_BYTES)} together
         </p>
       ) : null}
       {attachments.map((item) => (

@@ -62,10 +62,13 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { PageSearch } from "@/components/page-search"
-import { Plus, Pencil, Trash2, Upload, X, Download, UserPlus, Sparkles, UserMinus, UserCheck, Ban, Copy, MoreHorizontal, Users, History, ChevronDown, Tag } from "lucide-react"
+import { Plus, Pencil, Trash2, Upload, X, Download, UserPlus, Sparkles, UserMinus, UserCheck, UserCog, Ban, Copy, MoreHorizontal, Users, History, ChevronDown, Tag } from "lucide-react"
 import { toast } from "sonner"
 
 // --- List Management Component ---
@@ -368,15 +371,24 @@ export function EmailListSection() {
     loadLists()
   }
 
-  async function handleSetStatus(status: ContactStatus) {
-    const ids = selectedContacts.flatMap((contact) => (contact.id == null ? [] : [contact.id]))
+  async function handleSetStatus(
+    status: ContactStatus,
+    targets = selectedContacts,
+    clearSelection = true,
+    reason: "manual" | "bounced" = "manual",
+  ) {
+    const ids = targets.flatMap((contact) => (contact.id == null ? [] : [contact.id]))
     if (ids.length === 0) return
-    const emails = [...new Set(selectedContacts.map((contact) => normalizeEmail(contact.email)))]
+    const emails = [...new Set(targets.map((contact) => normalizeEmail(contact.email)))]
 
     if (status === "cleaned") {
       // A hard bounce is a property of the address, so a manual clean has to reach every copy
-      // of it; otherwise the same person stays subscribed on another list.
-      for (const email of emails) await markContactsCleaned(email)
+      // of it; otherwise the same person stays subscribed on another list. The suppression
+      // list is what the sender checks. The reason is the one chosen here, or a later SMTP bounce.
+      for (const email of emails) {
+        await markContactsCleaned(email)
+        await suppressEmail(email, reason)
+      }
     } else {
       await setContactStatusByIds(ids, status)
     }
@@ -388,7 +400,7 @@ export function EmailListSection() {
     if (status === "subscribed") {
       for (const email of emails) await unsuppressEmail(email)
     }
-    setSelectedContactIds([])
+    if (clearSelection) setSelectedContactIds([])
     toast.success(
       `${ids.length} ${ids.length === 1 ? "contact" : "contacts"} marked ${contactStatusLabel(status).toLowerCase()}`,
     )
@@ -1366,21 +1378,41 @@ export function EmailListSection() {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="sm" variant="outline">
+                <UserCog className="size-3.5" />
                 Set status
                 <ChevronDown className="size-3.5" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-72">
-              {CONTACT_STATUSES.map((status) => (
-                <DropdownMenuItem
-                  key={status}
-                  onClick={() => void handleSetStatus(status)}
-                  className="flex flex-col items-start gap-0.5"
-                >
-                  <span>{CONTACT_STATUS_LABELS[status]}</span>
-                  <span className="text-xs text-muted-foreground">{CONTACT_STATUS_HINTS[status]}</span>
-                </DropdownMenuItem>
-              ))}
+              {CONTACT_STATUSES.map((status) =>
+                status === "cleaned" ? (
+                  <span key={status}>
+                    <DropdownMenuItem
+                      onClick={() => void handleSetStatus(status, selectedContacts, true, "manual")}
+                      className="flex flex-col items-start gap-0.5"
+                    >
+                      <span>Suspended · by hand</span>
+                      <span className="text-xs text-muted-foreground">Records “Blocked manually” on the suppression list.</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => void handleSetStatus(status, selectedContacts, true, "bounced")}
+                      className="flex flex-col items-start gap-0.5"
+                    >
+                      <span>Suspended · bounced</span>
+                      <span className="text-xs text-muted-foreground">Records “Bounced” on the suppression list.</span>
+                    </DropdownMenuItem>
+                  </span>
+                ) : (
+                  <DropdownMenuItem
+                    key={status}
+                    onClick={() => void handleSetStatus(status)}
+                    className="flex flex-col items-start gap-0.5"
+                  >
+                    <span>{CONTACT_STATUS_LABELS[status]}</span>
+                    <span className="text-xs text-muted-foreground">{CONTACT_STATUS_HINTS[status]}</span>
+                  </DropdownMenuItem>
+                ),
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
           <Button
@@ -1486,15 +1518,17 @@ export function EmailListSection() {
                   return value ? `${field.name}: ${value}` : null
                 })
                 .filter(Boolean)
+              const status = effectiveContactStatus(contact)
+              const held = suppressed.find((row) => normalizeEmail(row.email) === normalizeEmail(contact.email))
               const meta = [
                 otherLists > 0 ? `also in ${otherLists} ${otherLists === 1 ? "list" : "lists"}` : null,
                 contact.consent ? `from ${contact.consent.source}` : null,
                 lastContactMeta(lastContactByEmail.get(normalizeEmail(contact.email)) ?? null),
+                status === "cleaned" && held ? SUPPRESSION_REASON_LABELS[normalizeSuppressionReason(held.reason)] : null,
                 ...customBits,
               ]
                 .filter(Boolean)
                 .join(" · ")
-              const status = effectiveContactStatus(contact)
               return (
                 <PageRow key={contact.id}>
                   <Checkbox
@@ -1543,6 +1577,44 @@ export function EmailListSection() {
                         <Tag className="size-4" />
                         Add tag
                       </DropdownMenuItem>
+                      <DropdownMenuSub>
+                        <DropdownMenuSubTrigger>
+                          <UserCog className="size-4" />
+                          Set status
+                        </DropdownMenuSubTrigger>
+                        <DropdownMenuSubContent className="w-72">
+                          {CONTACT_STATUSES.map((next) =>
+                            next === "cleaned" ? (
+                              <span key={next}>
+                                <DropdownMenuItem
+                                  onClick={() => void handleSetStatus(next, [contact], false, "manual")}
+                                  className="flex flex-col items-start gap-0.5"
+                                >
+                                  <span>Suspended · by hand</span>
+                                  <span className="text-xs text-muted-foreground">Records “Blocked manually”.</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() => void handleSetStatus(next, [contact], false, "bounced")}
+                                  className="flex flex-col items-start gap-0.5"
+                                >
+                                  <span>Suspended · bounced</span>
+                                  <span className="text-xs text-muted-foreground">Records “Bounced”.</span>
+                                </DropdownMenuItem>
+                              </span>
+                            ) : (
+                              <DropdownMenuItem
+                                key={next}
+                                disabled={next === status}
+                                onClick={() => void handleSetStatus(next, [contact], false)}
+                                className="flex flex-col items-start gap-0.5"
+                              >
+                                <span>{CONTACT_STATUS_LABELS[next]}{next === status ? " · current" : ""}</span>
+                                <span className="text-xs text-muted-foreground">{CONTACT_STATUS_HINTS[next]}</span>
+                              </DropdownMenuItem>
+                            ),
+                          )}
+                        </DropdownMenuSubContent>
+                      </DropdownMenuSub>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onClick={() => handleToggleUnsubscribe(contact)}>
                         {contact.unsubscribed ? (

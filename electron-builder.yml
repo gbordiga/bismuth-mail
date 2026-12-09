@@ -13,7 +13,7 @@ publish:
   provider: github
   owner: gbordiga
   repo: bismuth-mail
-  releaseType: draft
+  releaseType: release
 win:
   icon: build/icon.ico
   target:

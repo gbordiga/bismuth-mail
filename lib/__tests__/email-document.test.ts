@@ -16,6 +16,7 @@ import {
   type EmailDocument,
 } from "@/lib/email-document"
 import { TINY_PNG, contentWith, documentWith, fileAttachment, textNode } from "@/lib/__tests__/email-fixtures"
+import { ATTACHMENT_TOTAL_MAX_BASE64_BYTES } from "@/lib/attachments"
 import type { ColumnNode, ImageNode, RowNode } from "@/lib/email-document"
 
 function imageNode(id: string, src = TINY_PNG): ImageNode {
@@ -126,8 +127,8 @@ describe("validateDocument", () => {
     if (!result.ok) expect(result.problem.kind).toBe("image")
   })
 
-  it("rejects an inline image larger than the 2 MB image cap", () => {
-    const big = `data:image/png;base64,${"A".repeat(2_800_000)}`
+  it("rejects an inline image larger than the attachment budget", () => {
+    const big = `data:image/png;base64,${"A".repeat(ATTACHMENT_TOTAL_MAX_BASE64_BYTES + 1)}`
     const result = validateDocument(documentWith(imageNode("big", big)))
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.problem.kind).toBe("image")

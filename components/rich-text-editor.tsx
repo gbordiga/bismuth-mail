@@ -270,7 +270,7 @@ export function RichTextEditor({
       sel.removeAllRanges()
       sel.addRange(range)
     } else {
-      const primary = font.google ?? stack.split(",")[0]?.replace(/['"]/g, "").trim() ?? font.label
+      const primary = stack.split(",")[0]?.replace(/['"]/g, "").trim() ?? font.label
       document.execCommand("fontName", false, primary)
     }
     setActiveFontId(font.id)

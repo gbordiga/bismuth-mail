@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { IMAGE_MAX_BYTES, isAllowedImageMime, parseDataUrl } from "@/lib/attachments"
+import { parseDataUrl } from "@/lib/attachments"
+import { ATTACHMENT_TOTAL_MAX_BASE64_BYTES, IMAGE_MAX_BYTES, isAllowedImageMime } from "@/lib/email-limits"
 
 /**
  * The canonical email content model. A campaign stores exactly one envelope: a versioned
@@ -12,8 +13,8 @@ export const DOC_VERSION = 1
 /** doc → section → row → column → leaf, so a leaf sits at depth 4. */
 export const MAX_DOCUMENT_DEPTH = 4
 export const MAX_DOCUMENT_NODES = 2000
-/** Sanity rail on the stored envelope, well inside the provider's encoded ceilings. */
-export const MAX_STORED_CONTENT_BYTES = 8 * 1024 * 1024
+/** Stored envelope, attachments included. Above the 25 MB attachment budget, under the 40 MB email cap. */
+export const MAX_STORED_CONTENT_BYTES = 36 * 1024 * 1024
 
 export type Align = "left" | "center" | "right"
 
@@ -162,7 +163,7 @@ const inlineImageSchema = z.object({
   type: z.literal("image"),
   id: idSchema,
   attrs: z.object({
-    src: z.string().max(4_000_000).default(""),
+    src: z.string().max(ATTACHMENT_TOTAL_MAX_BASE64_BYTES + 256).default(""),
     alt: z.string().max(1000).default(""),
     filename: z.string().max(255).optional(),
     size: z.number().min(0).optional(),
@@ -194,7 +195,7 @@ const headingAttrsSchema = z.object({
 })
 
 const imageAttrsSchema = z.object({
-  src: z.string().max(4_000_000).default(""),
+  src: z.string().max(ATTACHMENT_TOTAL_MAX_BASE64_BYTES + 256).default(""),
   alt: z.string().max(1000).default(""),
   widthPx: z.number().min(1).max(2000).optional(),
   align: alignSchema.default("center"),
@@ -309,7 +310,7 @@ const storedAttachmentSchema = z.object({
   filename: z.string().min(1).max(255),
   mimeType: z.string().min(1).max(200),
   size: z.number().min(0),
-  dataUrl: z.string().min(1).max(4_000_000),
+  dataUrl: z.string().min(1).max(ATTACHMENT_TOTAL_MAX_BASE64_BYTES + 256),
 })
 
 /** The zod mirror of the envelope: stored rows and request bodies share it. */
@@ -719,7 +720,7 @@ export function validateDocument(input: unknown): DocumentValidation {
           return
         }
         if (uploaded.base64.length * 0.75 > IMAGE_MAX_BYTES) {
-          problem = { kind: "image", message: "An inline image is larger than 2 MB" }
+          problem = { kind: "image", message: "An inline image is larger than the 25 MB attachment limit" }
         }
       }
     }
